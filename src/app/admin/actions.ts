@@ -534,3 +534,129 @@ export async function deleteContactMessage(id: string): Promise<void> {
   revalidatePath("/admin/messages");
   revalidatePath("/admin");
 }
+
+export interface TeamTicketCreated {
+  id: string;
+  eventId: string;
+  eventTitle: string;
+  date: string;
+  location: string;
+  qrToken: string;
+  holderName: string;
+  ticketType: string;
+}
+
+export interface TeamTicketFormState {
+  error?: string;
+  tickets?: TeamTicketCreated[];
+}
+
+const MISSING_COLUMN_CODES = new Set(["42703", "PGRST204"]);
+
+/**
+ * Génère un ou plusieurs tickets équipe réservés au Super Admin (invisibles côté
+ * organisateur, non comptés dans tickets_sold, mais scannables à l'entrée).
+ */
+export async function createTeamTickets(
+  _prev: TeamTicketFormState,
+  formData: FormData
+): Promise<TeamTicketFormState> {
+  const adminId = await assertAdmin();
+  if (!isSupabaseConfigured) {
+    return { error: "Mode démo : configurez Supabase pour générer des tickets équipe." };
+  }
+
+  const eventId = String(formData.get("event_id") ?? "").trim();
+  const name = String(formData.get("name") ?? "").trim().slice(0, 80);
+  const roleLabel = String(formData.get("role") ?? "").trim().slice(0, 40);
+  const phone = String(formData.get("phone") ?? "").trim().slice(0, 30) || null;
+  const email = String(formData.get("email") ?? "").trim().slice(0, 120) || null;
+  const quantity = Math.min(20, Math.max(1, Number(formData.get("quantity")) || 1));
+
+  if (!eventId) return { error: "Choisissez un événement." };
+  if (!name) return { error: "Indiquez le nom du membre de l'équipe." };
+
+  const admin = createAdminClient();
+  const { data: event } = await admin
+    .from("events")
+    .select("id, title, starts_at, location, city")
+    .eq("id", eventId)
+    .maybeSingle();
+  if (!event) return { error: "Événement introuvable." };
+
+  const tierName = roleLabel ? `Équipe · ${roleLabel}` : "Équipe";
+  const rows = Array.from({ length: quantity }, () => ({
+    event_id: eventId,
+    user_id: null,
+    payment_id: null,
+    ticket_type: "gratuit" as const,
+    tier_id: null,
+    tier_name: tierName,
+    price: 0,
+    holder_name: name,
+    holder_email: email,
+    holder_phone: phone,
+    is_invitation: false,
+    is_physical: false,
+    is_team: true,
+    invited_by: adminId,
+  }));
+
+  const { data, error } = await admin
+    .from("tickets")
+    .insert(rows)
+    .select("id, qr_token");
+  if (error) {
+    if (MISSING_COLUMN_CODES.has(error.code)) {
+      return {
+        error:
+          "Les tickets équipe ne sont pas encore activés : lancez d'abord le SQL de la migration 0027.",
+      };
+    }
+    return { error: error.message };
+  }
+
+  revalidatePath("/admin/equipe");
+  const ev = event as { id: string; title: string; starts_at: string; location: string; city: string | null };
+  const location = `${ev.location}${ev.city ? `, ${ev.city}` : ""}`;
+  return {
+    tickets: ((data ?? []) as { id: string; qr_token: string }[]).map((t) => ({
+      id: t.id,
+      eventId: ev.id,
+      eventTitle: ev.title,
+      date: ev.starts_at,
+      location,
+      qrToken: t.qr_token,
+      holderName: name,
+      ticketType: tierName,
+    })),
+  };
+}
+
+/** Annule un ticket équipe encore valide (le QR devient refusé au scanner). */
+export async function cancelTeamTicket(ticketId: string): Promise<void> {
+  await assertAdmin();
+  if (!isSupabaseConfigured) return;
+  const admin = createAdminClient();
+  await admin
+    .from("tickets")
+    .update({ status: "cancelled" })
+    .eq("id", ticketId)
+    .eq("is_team", true)
+    .eq("status", "valid");
+  revalidatePath("/admin/equipe");
+}
+
+/** Supprime définitivement un ticket équipe qui n'a pas encore été scanné. */
+export async function deleteTeamTicket(ticketId: string): Promise<void> {
+  await assertAdmin();
+  if (!isSupabaseConfigured) return;
+  const admin = createAdminClient();
+  await admin
+    .from("tickets")
+    .delete()
+    .eq("id", ticketId)
+    .eq("is_team", true)
+    .neq("status", "used");
+  revalidatePath("/admin/equipe");
+}

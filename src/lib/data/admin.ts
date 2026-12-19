@@ -595,3 +595,24 @@ export async function getOrganizerActivity(
     repeatScans,
   };
 }
+
+/**
+ * Tickets équipe générés depuis l'espace Super Admin (invisibles côté
+ * organisateur). `ready` est faux tant que la migration 0027 n'est pas
+ * appliquée.
+ */
+export async function getTeamTickets(): Promise<{
+  ready: boolean;
+  tickets: Ticket[];
+}> {
+  if (!isSupabaseConfigured) return { ready: true, tickets: [] };
+  const admin = createAdminClient();
+  const { data, error } = await admin
+    .from("tickets")
+    .select("*, event:events(*)")
+    .eq("is_team", true)
+    .order("created_at", { ascending: false })
+    .limit(200);
+  if (error) return { ready: false, tickets: [] };
+  return { ready: true, tickets: (data as Ticket[]) ?? [] };
+}

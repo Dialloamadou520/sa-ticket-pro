@@ -150,6 +150,7 @@ export interface Ticket {
   is_invitation?: boolean;
   invited_by?: string | null;
   is_physical?: boolean;
+  is_team?: boolean;
   print_batch_id?: string | null;
   print_number?: number | null;
   created_at: string;

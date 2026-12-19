@@ -188,10 +188,11 @@ export async function getEventParticipants(
       .select("*")
       .eq("event_id", eventId)
       .order("created_at", { ascending: false });
-  // Les billets physiques (lots imprimés) ne sont pas des participants
-  // nominatifs : ils sont suivis sur leur propre page.
-  const filtered = await query().eq("is_physical", false);
-  const { data } = filtered.error ? await query() : filtered;
+  // Les billets physiques (lots imprimés) et les tickets équipe (Super Admin)
+  // ne doivent pas apparaître dans la liste nominative de l'organisateur.
+  let res = await query().eq("is_physical", false).eq("is_team", false);
+  if (res.error) res = await query().eq("is_physical", false);
+  const { data } = res.error ? await query() : res;
   return withBuyerPhones(admin, (data as Ticket[]) ?? []);
 }
 
@@ -288,13 +289,17 @@ export async function searchMyEventTickets(
     if (userIds.length) filters.push(`user_id.in.(${userIds.join(",")})`);
   }
 
-  const { data } = await admin
-    .from("tickets")
-    .select("*, event:events(*)")
-    .in("event_id", eventIds)
-    .or(filters.join(","))
-    .order("created_at", { ascending: false })
-    .limit(50);
+  const searchQuery = () =>
+    admin
+      .from("tickets")
+      .select("*, event:events(*)")
+      .in("event_id", eventIds)
+      .or(filters.join(","))
+      .order("created_at", { ascending: false })
+      .limit(50);
+  // Les tickets équipe (Super Admin) restent invisibles côté organisateur.
+  const filtered = await searchQuery().eq("is_team", false);
+  const { data } = filtered.error ? await searchQuery() : filtered;
   return withBuyerPhones(admin, (data as Ticket[]) ?? []);
 }
 
@@ -399,7 +404,7 @@ export interface EventSalesStats {
 
 type SalesTicketRow = Pick<
   Ticket,
-  "created_at" | "price" | "status" | "tier_name" | "ticket_type" | "is_invitation" | "is_physical"
+  "created_at" | "price" | "status" | "tier_name" | "ticket_type" | "is_invitation" | "is_physical" | "is_team"
 >;
 
 const DAY_MS = 86_400_000;
@@ -426,7 +431,7 @@ export async function getEventSalesStats(event: Event): Promise<EventSalesStats>
   const admin = createAdminClient();
   const rows: SalesTicketRow[] = [];
   const PAGE = 1000;
-  let columns = "created_at, price, status, tier_name, ticket_type, is_invitation, is_physical";
+  let columns = "created_at, price, status, tier_name, ticket_type, is_invitation, is_physical, is_team";
   for (let from = 0; ; from += PAGE) {
     let { data, error } = await admin
       .from("tickets")
@@ -435,6 +440,17 @@ export async function getEventSalesStats(event: Event): Promise<EventSalesStats>
       .in("status", ["valid", "used"])
       .order("created_at")
       .range(from, from + PAGE - 1);
+    if (error && from === 0 && columns.includes("is_team")) {
+      // migration 0027 pas encore appliquée
+      columns = "created_at, price, status, tier_name, ticket_type, is_invitation, is_physical";
+      ({ data, error } = await admin
+        .from("tickets")
+        .select(columns)
+        .eq("event_id", event.id)
+        .in("status", ["valid", "used"])
+        .order("created_at")
+        .range(from, from + PAGE - 1));
+    }
     if (error && from === 0 && columns.includes("is_physical")) {
       // migration 0022 pas encore appliquée
       columns = "created_at, price, status, tier_name, ticket_type, is_invitation";
@@ -451,7 +467,7 @@ export async function getEventSalesStats(event: Event): Promise<EventSalesStats>
     if (page.length < PAGE) break;
   }
 
-  const sales = rows.filter((t) => !t.is_invitation && !t.is_physical);
+  const sales = rows.filter((t) => !t.is_invitation && !t.is_physical && !t.is_team);
   const invitations = rows.filter((t) => t.is_invitation);
   const physical = rows.filter((t) => t.is_physical);
 

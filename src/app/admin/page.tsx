@@ -112,6 +112,10 @@ export default async function AdminPage() {
               <TicketCheck className="h-4 w-4" />
               Récupérer un ticket perdu
             </Link>
+            <Link href="/admin/equipe" className={HERO_LINK_CLASS}>
+              <Users className="h-4 w-4" />
+              Tickets équipe
+            </Link>
             <Link href="/admin/messages" className={HERO_LINK_CLASS}>
               <MessageSquare className="h-4 w-4" />
               Messages
