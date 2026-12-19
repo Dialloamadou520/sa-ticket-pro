@@ -13,12 +13,14 @@ import {
   type TeamTicketFormState,
 } from "@/app/admin/actions";
 import { formatDate } from "@/lib/format";
+import { pickDesign, type TicketDesignMap } from "@/lib/tickets/ticket-design";
 import type { TicketStatus } from "@/lib/types";
 
 export interface TeamEventOption {
   id: string;
   title: string;
   dateLabel: string;
+  tiers: { id: string; name: string }[];
 }
 
 export interface TeamTicketRow {
@@ -31,6 +33,7 @@ export interface TeamTicketRow {
   phone: string | null;
   email: string | null;
   ticketType: string;
+  designCategory: string;
   status: TicketStatus;
   qrToken: string;
   createdAt: string;
@@ -39,6 +42,7 @@ export interface TeamTicketRow {
 interface Props {
   events: TeamEventOption[];
   tickets: TeamTicketRow[];
+  designs: Record<string, TicketDesignMap>;
   ready: boolean;
 }
 
@@ -49,16 +53,19 @@ const STATUS: Record<TicketStatus, { label: string; className: string }> = {
   refunded: { label: "Annulé", className: "bg-red-100 text-red-700" },
 };
 
-export function AdminTeamTickets({ events, tickets, ready }: Props) {
+export function AdminTeamTickets({ events, tickets, designs, ready }: Props) {
   const [state, formAction, pending] = useActionState<TeamTicketFormState, FormData>(
     createTeamTickets,
     {}
   );
   const formRef = useRef<HTMLFormElement>(null);
+  const [selectedEventId, setSelectedEventId] = useState<string>(events[0]?.id ?? "");
   const [filterEventId, setFilterEventId] = useState<string>("all");
   const [openId, setOpenId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [, startTransition] = useTransition();
+
+  const selectedEvent = events.find((e) => e.id === selectedEventId) ?? events[0];
 
   useEffect(() => {
     if (state.tickets?.length) {
@@ -84,6 +91,7 @@ export function AdminTeamTickets({ events, tickets, ready }: Props) {
       holderName: r.name,
       ticketType: r.ticketType,
       qrToken: r.qrToken,
+      design: pickDesign(designs[r.eventId], r.designCategory),
     };
   }
 
@@ -138,13 +146,14 @@ export function AdminTeamTickets({ events, tickets, ready }: Props) {
         ) : (
           <>
             <div className="grid gap-4 sm:grid-cols-2">
-              <div className="sm:col-span-2">
+              <div>
                 <Label htmlFor="team-event">Événement *</Label>
                 <Select
                   id="team-event"
                   name="event_id"
                   required
-                  defaultValue={events[0].id}
+                  value={selectedEvent?.id ?? ""}
+                  onChange={(e) => setSelectedEventId(e.target.value)}
                   className="text-base sm:text-sm"
                 >
                   {events.map((e) => (
@@ -152,6 +161,23 @@ export function AdminTeamTickets({ events, tickets, ready }: Props) {
                       {e.title} ({e.dateLabel})
                     </option>
                   ))}
+                </Select>
+              </div>
+              <div>
+                <Label htmlFor="team-tier">Catégorie de ticket</Label>
+                <Select
+                  key={selectedEvent?.id ?? "none"}
+                  id="team-tier"
+                  name="tier_id"
+                  defaultValue={selectedEvent?.tiers[0]?.id ?? ""}
+                  className="text-base sm:text-sm"
+                >
+                  {(selectedEvent?.tiers ?? []).map((tier) => (
+                    <option key={tier.id} value={tier.id}>
+                      {tier.name}
+                    </option>
+                  ))}
+                  <option value="">Équipe (accès générique)</option>
                 </Select>
               </div>
               <div>
@@ -166,13 +192,12 @@ export function AdminTeamTickets({ events, tickets, ready }: Props) {
                 />
               </div>
               <div>
-                <Label htmlFor="team-role">Rôle / Poste</Label>
+                <Label htmlFor="team-role">Rôle / Poste (facultatif)</Label>
                 <Input
                   id="team-role"
                   name="role"
                   maxLength={40}
-                  defaultValue="Staff"
-                  placeholder="Ex. Staff, Contrôleur, Technique"
+                  placeholder="Facultatif (ex. Staff, Contrôleur)"
                   className="text-base sm:text-sm"
                 />
               </div>
@@ -244,6 +269,7 @@ export function AdminTeamTickets({ events, tickets, ready }: Props) {
                 holderName: t.holderName,
                 ticketType: t.ticketType,
                 qrToken: t.qrToken,
+                design: pickDesign(designs[t.eventId], t.designCategory),
               }}
             />
           ))}

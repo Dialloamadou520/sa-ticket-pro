@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
-import type { DiscountType, FeePayer, Payout, UserRole } from "@/lib/types";
+import type { DiscountType, FeePayer, Payout, TicketTier, TicketType, UserRole } from "@/lib/types";
 import { createDexpayPayout, getDexpayPayout } from "@/lib/payments/dexpay";
 import {
   archiveEvent,
@@ -544,6 +544,7 @@ export interface TeamTicketCreated {
   qrToken: string;
   holderName: string;
   ticketType: string;
+  designCategory: string;
 }
 
 export interface TeamTicketFormState {
@@ -567,6 +568,7 @@ export async function createTeamTickets(
   }
 
   const eventId = String(formData.get("event_id") ?? "").trim();
+  const tierId = String(formData.get("tier_id") ?? "").trim();
   const name = String(formData.get("name") ?? "").trim().slice(0, 80);
   const roleLabel = String(formData.get("role") ?? "").trim().slice(0, 40);
   const phone = String(formData.get("phone") ?? "").trim().slice(0, 30) || null;
@@ -579,18 +581,32 @@ export async function createTeamTickets(
   const admin = createAdminClient();
   const { data: event } = await admin
     .from("events")
-    .select("id, title, starts_at, location, city")
+    .select("id, title, starts_at, location, city, ticket_type, tiers:ticket_tiers(id, name)")
     .eq("id", eventId)
     .maybeSingle();
   if (!event) return { error: "Événement introuvable." };
 
-  const tierName = roleLabel ? `Équipe · ${roleLabel}` : "Équipe";
+  const ev = event as {
+    id: string;
+    title: string;
+    starts_at: string;
+    location: string;
+    city: string | null;
+    ticket_type: TicketType;
+    tiers: Pick<TicketTier, "id" | "name">[] | null;
+  };
+  const tiers = ev.tiers ?? [];
+  const tier = tierId ? tiers.find((t) => t.id === tierId) ?? null : null;
+  if (tierId && !tier) return { error: "Catégorie de ticket introuvable." };
+
+  const baseCategory = tier?.name ?? "Équipe";
+  const tierName = roleLabel ? `${baseCategory} · ${roleLabel}` : baseCategory;
   const rows = Array.from({ length: quantity }, () => ({
     event_id: eventId,
     user_id: null,
     payment_id: null,
-    ticket_type: "gratuit" as const,
-    tier_id: null,
+    ticket_type: ev.ticket_type ?? ("gratuit" as const),
+    tier_id: tier?.id ?? null,
     tier_name: tierName,
     price: 0,
     holder_name: name,
@@ -617,7 +633,6 @@ export async function createTeamTickets(
   }
 
   revalidatePath("/admin/equipe");
-  const ev = event as { id: string; title: string; starts_at: string; location: string; city: string | null };
   const location = `${ev.location}${ev.city ? `, ${ev.city}` : ""}`;
   return {
     tickets: ((data ?? []) as { id: string; qr_token: string }[]).map((t) => ({
@@ -629,6 +644,7 @@ export async function createTeamTickets(
       qrToken: t.qr_token,
       holderName: name,
       ticketType: tierName,
+      designCategory: baseCategory,
     })),
   };
 }

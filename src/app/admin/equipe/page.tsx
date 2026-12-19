@@ -7,20 +7,46 @@ import {
   type TeamTicketRow,
 } from "@/components/admin/team-tickets";
 import { getAllEvents, getTeamTickets } from "@/lib/data/admin";
+import { getTicketDesigns } from "@/lib/data/ticket-designs";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { formatDate, formatDateShort } from "@/lib/format";
+import type { TicketTier } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Tickets équipe" };
 
+async function getAllTiers(): Promise<Pick<TicketTier, "id" | "event_id" | "name">[]> {
+  if (!isSupabaseConfigured) return [];
+  const { data } = await createAdminClient()
+    .from("ticket_tiers")
+    .select("id, event_id, name")
+    .order("position");
+  return (data as Pick<TicketTier, "id" | "event_id" | "name">[]) ?? [];
+}
+
 export default async function AdminTeamTicketsPage() {
-  const [events, { ready, tickets }] = await Promise.all([
+  const [events, { ready, tickets }, tiers] = await Promise.all([
     getAllEvents(),
     getTeamTickets(),
+    getAllTiers(),
   ]);
+
+  const designs = await getTicketDesigns(events.map((e) => e.id));
+
+  const tiersByEvent = new Map<string, { id: string; name: string }[]>();
+  const tierNameById = new Map<string, string>();
+  for (const tier of tiers) {
+    tierNameById.set(tier.id, tier.name);
+    const list = tiersByEvent.get(tier.event_id) ?? [];
+    list.push({ id: tier.id, name: tier.name });
+    tiersByEvent.set(tier.event_id, list);
+  }
 
   const eventOptions: TeamEventOption[] = events.map((e) => ({
     id: e.id,
     title: e.title,
     dateLabel: formatDateShort(e.starts_at),
+    tiers: tiersByEvent.get(e.id) ?? [],
   }));
 
   const rows: TeamTicketRow[] = tickets.map((t) => ({
@@ -35,6 +61,7 @@ export default async function AdminTeamTicketsPage() {
     phone: t.holder_phone ?? null,
     email: t.holder_email ?? null,
     ticketType: t.tier_name ?? "Équipe",
+    designCategory: (t.tier_id ? tierNameById.get(t.tier_id) : null) ?? t.tier_name ?? "Équipe",
     status: t.status,
     qrToken: t.qr_token,
     createdAt: formatDateShort(t.created_at),
@@ -63,7 +90,7 @@ export default async function AdminTeamTicketsPage() {
         </div>
       </section>
 
-      <AdminTeamTickets events={eventOptions} tickets={rows} ready={ready} />
+      <AdminTeamTickets events={eventOptions} tickets={rows} designs={designs} ready={ready} />
     </div>
   );
 }
