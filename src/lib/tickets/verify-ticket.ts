@@ -228,27 +228,29 @@ async function firstValidScan(
 
 /**
  * Compteurs d'entrées pour un événement : total de tickets émis, nombre déjà
- * scanné (used) et restant à scanner (valid). Sert au compteur du scanner qui
- * se décrémente à chaque entrée validée.
+ * scanné (used) et restant à scanner (valid). Les tickets équipe (is_team)
+ * passent normalement au scan mais sont exclus de ces compteurs.
  */
 async function eventCounts(
   admin: Admin,
   eventId: string
 ): Promise<{ ticketsTotal: number; ticketsScanned: number; ticketsRemaining: number }> {
-  const [{ count: total }, { count: scanned }] = await Promise.all([
-    admin
-      .from("tickets")
-      .select("id", { count: "exact", head: true })
-      .eq("event_id", eventId)
-      .in("status", ["valid", "used"]),
-    admin
-      .from("tickets")
-      .select("id", { count: "exact", head: true })
-      .eq("event_id", eventId)
-      .eq("status", "used"),
+  const countFor = async (statuses: ("valid" | "used")[]) => {
+    const base = () =>
+      admin
+        .from("tickets")
+        .select("id", { count: "exact", head: true })
+        .eq("event_id", eventId)
+        .in("status", statuses);
+    const res = await base().eq("is_team", false);
+    if (!res.error) return res.count ?? 0;
+    const fallback = await base();
+    return fallback.count ?? 0;
+  };
+  const [ticketsTotal, ticketsScanned] = await Promise.all([
+    countFor(["valid", "used"]),
+    countFor(["used"]),
   ]);
-  const ticketsTotal = total ?? 0;
-  const ticketsScanned = scanned ?? 0;
   return {
     ticketsTotal,
     ticketsScanned,
