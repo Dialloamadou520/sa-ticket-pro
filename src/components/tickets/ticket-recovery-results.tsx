@@ -65,16 +65,20 @@ export async function TicketRecoveryResults({
                 </span>
                 <span
                   className={`rounded-full px-2 py-0.5 font-medium ${
-                    t.is_physical
-                      ? "bg-violet-100 text-violet-700"
-                      : "bg-sky-100 text-sky-700"
+                    t.is_team
+                      ? "bg-amber-100 text-amber-800"
+                      : t.is_physical
+                        ? "bg-violet-100 text-violet-700"
+                        : "bg-sky-100 text-sky-700"
                   }`}
                 >
-                  {t.is_physical
-                    ? "Billet physique"
-                    : t.is_invitation
-                      ? "Invitation"
-                      : "Numérique"}
+                  {t.is_team
+                    ? "Équipe"
+                    : t.is_physical
+                      ? "Billet physique"
+                      : t.is_invitation
+                        ? "Invitation"
+                        : "Numérique"}
                 </span>
                 {t.holder_email && (
                   <span className="font-medium break-all text-slate-700">
