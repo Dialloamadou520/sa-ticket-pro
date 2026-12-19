@@ -156,8 +156,9 @@ function markUsed(
 }
 
 export function packCounts(pack: OfflinePack) {
-  const total = pack.tickets.length;
-  const scanned = pack.tickets.filter((t) => t.used).length;
+  const counted = pack.tickets.filter((t) => !t.team);
+  const total = counted.length;
+  const scanned = counted.filter((t) => t.used).length;
   return { total, scanned, remaining: total - scanned };
 }
 

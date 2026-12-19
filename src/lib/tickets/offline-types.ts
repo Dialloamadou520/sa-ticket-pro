@@ -8,6 +8,8 @@ export interface OfflineTicket {
   used: boolean;
   usedAt: string | null;
   usedBy: string | null;
+  /** Ticket équipe (Super Admin) : valide au scan mais exclu des compteurs. */
+  team?: boolean;
 }
 
 export interface OfflinePack {

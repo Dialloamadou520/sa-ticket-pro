@@ -14,6 +14,7 @@ interface TicketRow {
   qr_token: string;
   holder_name: string | null;
   status: "valid" | "used";
+  is_team?: boolean;
 }
 
 /** Liste des billets d'un événement, pour scanner sans réseau. */
@@ -48,18 +49,29 @@ export async function GET(request: NextRequest) {
   }
 
   const rows: TicketRow[] = [];
+  let columns = "id, qr_token, holder_name, status, is_team";
   for (let from = 0; ; from += PAGE) {
-    const { data, error } = await admin
+    let { data, error } = await admin
       .from("tickets")
-      .select("id, qr_token, holder_name, status")
+      .select(columns)
       .eq("event_id", event.id)
       .in("status", ["valid", "used"])
       .order("id")
       .range(from, from + PAGE - 1);
+    if (error && from === 0 && columns.includes("is_team")) {
+      columns = "id, qr_token, holder_name, status";
+      ({ data, error } = await admin
+        .from("tickets")
+        .select(columns)
+        .eq("event_id", event.id)
+        .in("status", ["valid", "used"])
+        .order("id")
+        .range(from, from + PAGE - 1));
+    }
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
-    rows.push(...((data as TicketRow[]) ?? []));
+    rows.push(...((data as unknown as TicketRow[]) ?? []));
     if (!data || data.length < PAGE) break;
   }
 
@@ -108,6 +120,7 @@ export async function GET(request: NextRequest) {
         used: r.status === "used",
         usedAt: scan?.at ?? null,
         usedBy: scan?.by ? (names.get(scan.by) ?? null) : null,
+        ...(r.is_team ? { team: true } : {}),
       };
     }),
   };
