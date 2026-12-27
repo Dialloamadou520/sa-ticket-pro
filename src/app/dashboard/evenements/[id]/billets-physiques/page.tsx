@@ -89,15 +89,12 @@ export default async function PhysicalTicketsPage({
   );
 
   // Catégories proposées : celles vendues en ligne, puis celles créées pour
-  // des lots papier précédents (dernier prix utilisé), sinon la catégorie
-  // unique de l'événement.
+  // des lots papier précédents (dernier prix utilisé). Sans catégorie existante,
+  // l'organisateur doit en préciser une explicitement.
   const categories: PhysicalCategoryOption[] = tiers.map((t) => ({
     value: `tier:${t.id}`,
     label: `${t.name} — ${formatPrice(t.price)}`,
   }));
-  if (tiers.length === 0) {
-    categories.push({ value: "default", label: `${defaultCategory} — ${formatPrice(event.price)}` });
-  }
   const seen = new Set<string>();
   for (const b of batches) {
     if (b.tier_id || !b.tier_name || seen.has(b.tier_name)) continue;

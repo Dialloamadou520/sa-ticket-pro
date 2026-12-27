@@ -463,7 +463,7 @@ export interface EventSalesStats {
 
 type SalesTicketRow = Pick<
   Ticket,
-  "event_id" | "created_at" | "price" | "status" | "tier_name" | "ticket_type" | "is_invitation" | "is_physical" | "is_team"
+  "event_id" | "created_at" | "price" | "status" | "tier_name" | "ticket_type" | "is_invitation" | "is_physical" | "is_team" | "print_batch_id"
 >;
 
 const DAY_MS = 86_400_000;
@@ -476,7 +476,7 @@ async function fetchActiveTicketsForEvents(
   const rows: SalesTicketRow[] = [];
   const PAGE = 1000;
   let columns =
-    "event_id, created_at, price, status, tier_name, ticket_type, is_invitation, is_physical, is_team";
+    "event_id, created_at, price, status, tier_name, ticket_type, is_invitation, is_physical, is_team, print_batch_id";
   for (let from = 0; ; from += PAGE) {
     let { data, error } = await admin
       .from("tickets")
@@ -487,7 +487,7 @@ async function fetchActiveTicketsForEvents(
       .range(from, from + PAGE - 1);
     if (error && from === 0 && columns.includes("is_team")) {
       columns =
-        "event_id, created_at, price, status, tier_name, ticket_type, is_invitation, is_physical";
+        "event_id, created_at, price, status, tier_name, ticket_type, is_invitation, is_physical, print_batch_id";
       ({ data, error } = await admin
         .from("tickets")
         .select(columns)
@@ -631,7 +631,7 @@ export async function getEventSalesStats(event: Event): Promise<EventSalesStats>
   if (!isSupabaseConfigured) return empty;
 
   const admin = createAdminClient();
-  const [rows, tiersRes] = await Promise.all([
+  const [rows, tiersRes, batchesRes] = await Promise.all([
     fetchActiveTicketsForEvents(admin, [event.id]),
     admin
       .from("ticket_tiers")
@@ -639,7 +639,15 @@ export async function getEventSalesStats(event: Event): Promise<EventSalesStats>
       .eq("event_id", event.id)
       .order("position", { ascending: true })
       .order("price", { ascending: true }),
+    admin
+      .from("ticket_print_batches")
+      .select("id, price")
+      .eq("event_id", event.id),
   ]);
+  const batchPrices = new Map<string, number>();
+  for (const b of (batchesRes.data ?? []) as Array<{ id: string; price: number | null }>) {
+    if (typeof b.price === "number") batchPrices.set(b.id, b.price);
+  }
 
   const sales = rows.filter((t) => !t.is_invitation && !t.is_physical);
   const invitations = rows.filter((t) => t.is_invitation);
@@ -692,9 +700,17 @@ export async function getEventSalesStats(event: Event): Promise<EventSalesStats>
   };
 
   const byDay = new Map<string, { tickets: number; revenue: number }>();
+  let physicalRevenue = 0;
+  let physicalScannedRevenue = 0;
   for (const t of rows) {
     const name = t.tier_name ?? TICKET_TYPE_LABELS[t.ticket_type];
-    const cat = getOrCreate(name, t.is_invitation ? null : t.price);
+    const batchPrice = t.print_batch_id ? batchPrices.get(t.print_batch_id) : undefined;
+    const effectivePhysicalPrice =
+      t.price > 0 ? t.price : (batchPrice ?? tierPrices.get(name) ?? 0);
+    const cat = getOrCreate(
+      name,
+      t.is_invitation ? null : t.is_physical ? effectivePhysicalPrice : t.price
+    );
     const isUsed = t.status === "used";
 
     if (t.is_invitation) {
@@ -702,12 +718,14 @@ export async function getEventSalesStats(event: Event): Promise<EventSalesStats>
       if (isUsed) cat.invitationsScanned += 1;
     } else if (t.is_physical) {
       cat.physical += 1;
-      cat.physicalRevenue += t.price;
+      cat.physicalRevenue += effectivePhysicalPrice;
+      physicalRevenue += effectivePhysicalPrice;
       if (isUsed) {
         cat.physicalScanned += 1;
-        cat.physicalScannedRevenue += t.price;
+        cat.physicalScannedRevenue += effectivePhysicalPrice;
+        physicalScannedRevenue += effectivePhysicalPrice;
       }
-      if (cat.unitPrice === null) cat.unitPrice = t.price;
+      if (cat.unitPrice === null) cat.unitPrice = effectivePhysicalPrice;
     } else {
       cat.tickets += 1;
       cat.revenue += t.price;
@@ -747,9 +765,7 @@ export async function getEventSalesStats(event: Event): Promise<EventSalesStats>
   const categories = [...byCategory.values()].sort(
     (a, b) => b.total - a.total || (a.unitPrice ?? 0) - (b.unitPrice ?? 0)
   );
-  const physicalRevenue = physical.reduce((s, t) => s + t.price, 0);
   const physicalScannedRows = physical.filter((t) => t.status === "used");
-  const physicalScannedRevenue = physicalScannedRows.reduce((s, t) => s + t.price, 0);
 
   return {
     daily,

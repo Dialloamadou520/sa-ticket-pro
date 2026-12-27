@@ -129,7 +129,7 @@ export function EventInvitations({ eventId, event, tiers, invitations, designs, 
               <Label htmlFor="inv-email">Email</Label>
               <Input id="inv-email" name="email" type="email" placeholder="facultatif" className="text-base sm:text-sm" />
             </div>
-            {tiers.length > 0 && (
+            {tiers.length > 0 ? (
               <div>
                 <Label htmlFor="inv-tier">Catégorie *</Label>
                 <Select id="inv-tier" name="tier_id" required defaultValue={tiers[0].id} className="text-base sm:text-sm">
@@ -139,6 +139,19 @@ export function EventInvitations({ eventId, event, tiers, invitations, designs, 
                     </option>
                   ))}
                 </Select>
+              </div>
+            ) : (
+              <div>
+                <Label htmlFor="inv-category">Catégorie de ticket *</Label>
+                <Input
+                  id="inv-category"
+                  name="category_name"
+                  required
+                  minLength={2}
+                  maxLength={40}
+                  placeholder="Ex. VIP, Presse, Partenaire"
+                  className="text-base sm:text-sm"
+                />
               </div>
             )}
             <div>
