@@ -410,10 +410,16 @@ export interface CategorySales {
   scanned: number;
   /** Billets physiques imprimés pour cette catégorie. */
   physical: number;
+  /** Billets physiques scannés (entrées validées) pour cette catégorie. */
+  physicalScanned: number;
   /** Valeur faciale des billets physiques imprimés pour cette catégorie. */
   physicalRevenue: number;
+  /** Montant des billets physiques scannés pour cette catégorie. */
+  physicalScannedRevenue: number;
   /** Invitations gratuites pour cette catégorie. */
   invitations: number;
+  /** Invitations scannées pour cette catégorie. */
+  invitationsScanned: number;
   /** Total des billets de la catégorie (en ligne + physiques + invitations, hors équipe). */
   total: number;
   /** Total des entrées scannées de la catégorie (toutes origines, hors équipe). */
@@ -424,6 +430,7 @@ export interface EventCategorySummary {
   name: string;
   online: number;
   physical: number;
+  physicalScanned: number;
   invitations: number;
   total: number;
   revenue: number;
@@ -433,6 +440,7 @@ export interface EventAccountingSummary {
   onlineTickets: number;
   onlineRevenue: number;
   physicalTickets: number;
+  physicalScanned: number;
   invitations: number;
   categories: EventCategorySummary[];
 }
@@ -448,6 +456,7 @@ export interface EventSalesStats {
   physical: number;
   physicalScanned: number;
   physicalRevenue: number;
+  physicalScannedRevenue: number;
   totalAllTickets: number;
   totalAllScanned: number;
 }
@@ -520,9 +529,9 @@ export async function getEventsAccountingSummary(
     fetchActiveTicketsForEvents(admin, eventIds),
     admin
       .from("ticket_tiers")
-      .select("event_id, name, sort_order, price")
+      .select("event_id, name, position, price")
       .in("event_id", eventIds)
-      .order("sort_order", { ascending: true })
+      .order("position", { ascending: true })
       .order("price", { ascending: true }),
   ]);
 
@@ -533,6 +542,7 @@ export async function getEventsAccountingSummary(
       onlineTickets: 0,
       onlineRevenue: 0,
       physicalTickets: 0,
+      physicalScanned: 0,
       invitations: 0,
       categories: [],
     };
@@ -546,6 +556,7 @@ export async function getEventsAccountingSummary(
         name: tier.name,
         online: 0,
         physical: 0,
+        physicalScanned: 0,
         invitations: 0,
         total: 0,
         revenue: 0,
@@ -562,6 +573,7 @@ export async function getEventsAccountingSummary(
       name,
       online: 0,
       physical: 0,
+      physicalScanned: 0,
       invitations: 0,
       total: 0,
       revenue: 0,
@@ -572,6 +584,10 @@ export async function getEventsAccountingSummary(
     } else if (t.is_physical) {
       cat.physical += 1;
       summary.physicalTickets += 1;
+      if (t.status === "used") {
+        cat.physicalScanned += 1;
+        summary.physicalScanned += 1;
+      }
     } else {
       cat.online += 1;
       cat.revenue += t.price;
@@ -608,6 +624,7 @@ export async function getEventSalesStats(event: Event): Promise<EventSalesStats>
     physical: 0,
     physicalScanned: 0,
     physicalRevenue: 0,
+    physicalScannedRevenue: 0,
     totalAllTickets: 0,
     totalAllScanned: 0,
   };
@@ -618,9 +635,9 @@ export async function getEventSalesStats(event: Event): Promise<EventSalesStats>
     fetchActiveTicketsForEvents(admin, [event.id]),
     admin
       .from("ticket_tiers")
-      .select("name, price, sort_order")
+      .select("name, price, position")
       .eq("event_id", event.id)
-      .order("sort_order", { ascending: true })
+      .order("position", { ascending: true })
       .order("price", { ascending: true }),
   ]);
 
@@ -641,8 +658,11 @@ export async function getEventSalesStats(event: Event): Promise<EventSalesStats>
         revenue: 0,
         scanned: 0,
         physical: 0,
+        physicalScanned: 0,
         physicalRevenue: 0,
+        physicalScannedRevenue: 0,
         invitations: 0,
+        invitationsScanned: 0,
         total: 0,
         totalScanned: 0,
       });
@@ -659,8 +679,11 @@ export async function getEventSalesStats(event: Event): Promise<EventSalesStats>
       revenue: 0,
       scanned: 0,
       physical: 0,
+      physicalScanned: 0,
       physicalRevenue: 0,
+      physicalScannedRevenue: 0,
       invitations: 0,
+      invitationsScanned: 0,
       total: 0,
       totalScanned: 0,
     };
@@ -676,9 +699,14 @@ export async function getEventSalesStats(event: Event): Promise<EventSalesStats>
 
     if (t.is_invitation) {
       cat.invitations += 1;
+      if (isUsed) cat.invitationsScanned += 1;
     } else if (t.is_physical) {
       cat.physical += 1;
       cat.physicalRevenue += t.price;
+      if (isUsed) {
+        cat.physicalScanned += 1;
+        cat.physicalScannedRevenue += t.price;
+      }
       if (cat.unitPrice === null) cat.unitPrice = t.price;
     } else {
       cat.tickets += 1;
@@ -720,6 +748,8 @@ export async function getEventSalesStats(event: Event): Promise<EventSalesStats>
     (a, b) => b.total - a.total || (a.unitPrice ?? 0) - (b.unitPrice ?? 0)
   );
   const physicalRevenue = physical.reduce((s, t) => s + t.price, 0);
+  const physicalScannedRows = physical.filter((t) => t.status === "used");
+  const physicalScannedRevenue = physicalScannedRows.reduce((s, t) => s + t.price, 0);
 
   return {
     daily,
@@ -730,8 +760,9 @@ export async function getEventSalesStats(event: Event): Promise<EventSalesStats>
     invitations: invitations.length,
     invitationsScanned: invitations.filter((t) => t.status === "used").length,
     physical: physical.length,
-    physicalScanned: physical.filter((t) => t.status === "used").length,
+    physicalScanned: physicalScannedRows.length,
     physicalRevenue,
+    physicalScannedRevenue,
     totalAllTickets: rows.length,
     totalAllScanned: rows.filter((t) => t.status === "used").length,
   };
