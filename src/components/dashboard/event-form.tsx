@@ -86,10 +86,18 @@ export function EventForm({ action, categories, event, submitLabel }: Props) {
       .filter((t) => t.name.trim())
       .map((t) => ({
         name: t.name.trim(),
-        price: Number(t.price) || 0,
-        capacity: Number(t.capacity) || 0,
+        price: t.price.trim() === "" ? "" : Number(t.price),
+        capacity: t.capacity.trim() === "" ? "" : Number(t.capacity),
       }))
   );
+  const totalTickets = tiers.reduce(
+    (s, t) => s + (Number(t.capacity) > 0 ? Math.floor(Number(t.capacity)) : 0),
+    0
+  );
+  const validPrices = tiers
+    .map((t) => (t.price.trim() === "" ? NaN : Number(t.price)))
+    .filter((p) => Number.isFinite(p) && p >= 0);
+  const minPrice = validPrices.length > 0 ? Math.min(...validPrices) : null;
 
   useEffect(() => {
     if (state.success) {
@@ -237,41 +245,60 @@ export function EventForm({ action, categories, event, submitLabel }: Props) {
         </div>
 
         <div className="mt-4 space-y-3">
-          <div className="hidden gap-2 text-xs font-medium text-slate-400 sm:grid sm:grid-cols-[1fr_120px_120px_40px]">
+          <div className="hidden gap-2 text-xs font-medium text-slate-500 sm:grid sm:grid-cols-[1fr_130px_130px_40px]">
             <span>Nom de la catégorie *</span>
             <span>Prix (FCFA) *</span>
-            <span>Places (0 = illimité)</span>
+            <span>Nombre de tickets *</span>
             <span />
           </div>
           {tiers.map((t, i) => (
             <div
               key={i}
-              className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-[1fr_120px_120px_40px] sm:border-0 sm:bg-transparent sm:p-0"
+              className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-[1fr_130px_130px_40px] sm:border-0 sm:bg-transparent sm:p-0"
             >
-              <Input
-                value={t.name}
-                required
-                minLength={2}
-                maxLength={40}
-                onChange={(e) => updateTier(i, "name", e.target.value)}
-                placeholder="Ex: Prévente, Classique, VIP"
-                className="col-span-2 sm:col-span-1"
-              />
-              <Input
-                type="number"
-                min={0}
-                required
-                value={t.price}
-                onChange={(e) => updateTier(i, "price", e.target.value)}
-                placeholder="Prix"
-              />
-              <Input
-                type="number"
-                min={0}
-                value={t.capacity}
-                onChange={(e) => updateTier(i, "capacity", e.target.value)}
-                placeholder="Places"
-              />
+              <div className="col-span-2 sm:col-span-1">
+                <label className="mb-1 block text-xs font-medium text-slate-500 sm:hidden">
+                  Nom de la catégorie *
+                </label>
+                <Input
+                  value={t.name}
+                  required
+                  minLength={2}
+                  maxLength={40}
+                  onChange={(e) => updateTier(i, "name", e.target.value)}
+                  placeholder="Ex: Prévente, Classique, VIP"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-500 sm:hidden">
+                  Prix (FCFA) *
+                </label>
+                <Input
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  step={1}
+                  required
+                  value={t.price}
+                  onChange={(e) => updateTier(i, "price", e.target.value)}
+                  placeholder="Ex: 5000"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-500 sm:hidden">
+                  Nombre de tickets *
+                </label>
+                <Input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  step={1}
+                  required
+                  value={t.capacity}
+                  onChange={(e) => updateTier(i, "capacity", e.target.value)}
+                  placeholder="Ex: 200"
+                />
+              </div>
               {tiers.length > 1 ? (
                 <button
                   type="button"
@@ -289,14 +316,34 @@ export function EventForm({ action, categories, event, submitLabel }: Props) {
           ))}
         </div>
 
-        <button
-          type="button"
-          onClick={addTier}
-          className="mt-4 inline-flex items-center gap-2 rounded-xl border border-dashed border-slate-300 px-4 py-2 text-sm font-medium text-slate-600 hover:border-brand-400 hover:text-brand-600"
-        >
-          <Plus className="h-4 w-4" />
-          Ajouter une catégorie
-        </button>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={addTier}
+            className="inline-flex items-center gap-2 rounded-xl border border-dashed border-slate-300 px-4 py-2 text-sm font-medium text-slate-600 hover:border-brand-400 hover:text-brand-600"
+          >
+            <Plus className="h-4 w-4" />
+            Ajouter une catégorie
+          </button>
+          <p className="text-xs font-medium text-slate-600">
+            Total :{" "}
+            <strong className="text-slate-900">
+              {totalTickets.toLocaleString("fr-FR")} ticket
+              {totalTickets > 1 ? "s" : ""}
+            </strong>
+            {minPrice !== null && (
+              <>
+                {" "}
+                · à partir de{" "}
+                <strong className="text-brand-700">
+                  {minPrice === 0
+                    ? "Gratuit"
+                    : `${minPrice.toLocaleString("fr-FR")} FCFA`}
+                </strong>
+              </>
+            )}
+          </p>
+        </div>
         <input type="hidden" name="tiers_json" value={tiersJson} />
       </div>
 

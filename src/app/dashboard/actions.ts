@@ -32,13 +32,37 @@ function parseTiers(formData: FormData): TierInput[] {
     return arr
       .map((t) => ({
         name: String(t.name ?? "").trim(),
-        price: Math.max(0, Number(t.price) || 0),
-        capacity: Math.max(0, Number(t.capacity) || 0),
+        price:
+          t.price === "" || t.price === undefined || t.price === null
+            ? Number.NaN
+            : Number(t.price),
+        capacity:
+          t.capacity === "" || t.capacity === undefined || t.capacity === null
+            ? Number.NaN
+            : Number(t.capacity),
       }))
       .filter((t) => t.name.length > 0);
   } catch {
     return [];
   }
+}
+
+function validateTiers(tiers: TierInput[]): string | null {
+  if (tiers.length === 0) {
+    return "Précisez au moins une catégorie de ticket (ex. Prévente, Classique, VIP).";
+  }
+  for (const t of tiers) {
+    if (t.name.toLowerCase() === "standard") {
+      return "Précisez le nom exact de la catégorie (ex. Prévente, Classique, VIP) au lieu de « Standard ».";
+    }
+    if (!Number.isInteger(t.price) || t.price < 0) {
+      return `Précisez un prix valide (en FCFA) pour la catégorie « ${t.name} ».`;
+    }
+    if (!Number.isInteger(t.capacity) || t.capacity < 1) {
+      return `Précisez le nombre de tickets (minimum 1) pour la catégorie « ${t.name} ».`;
+    }
+  }
+  return null;
 }
 
 /**
@@ -195,18 +219,8 @@ export async function createEvent(
   }
 
   const tiers = parseTiers(formData);
-  if (tiers.length === 0) {
-    return {
-      error:
-        "Précisez au moins une catégorie de ticket (ex. Prévente, Classique, VIP).",
-    };
-  }
-  if (tiers.some((t) => t.name.toLowerCase() === "standard")) {
-    return {
-      error:
-        "Précisez le nom exact de la catégorie (ex. Prévente, Classique, VIP) au lieu de « Standard ».",
-    };
-  }
+  const tiersValidationError = validateTiers(tiers);
+  if (tiersValidationError) return { error: tiersValidationError };
   values.price = Math.min(...tiers.map((t) => t.price));
   values.capacity = tiers.reduce((s, t) => s + t.capacity, 0);
   values.ticket_type = tiers.every((t) => t.price === 0)
@@ -254,18 +268,8 @@ export async function updateEvent(
 
   const values = parseEvent(formData);
   const tiers = parseTiers(formData);
-  if (tiers.length === 0) {
-    return {
-      error:
-        "Précisez au moins une catégorie de ticket (ex. Prévente, Classique, VIP).",
-    };
-  }
-  if (tiers.some((t) => t.name.toLowerCase() === "standard")) {
-    return {
-      error:
-        "Précisez le nom exact de la catégorie (ex. Prévente, Classique, VIP) au lieu de « Standard ».",
-    };
-  }
+  const tiersValidationError = validateTiers(tiers);
+  if (tiersValidationError) return { error: tiersValidationError };
   values.price = Math.min(...tiers.map((t) => t.price));
   values.capacity = tiers.reduce((s, t) => s + t.capacity, 0);
   values.ticket_type = tiers.every((t) => t.price === 0)
