@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
 import {
+  BarChart3,
   CalendarDays,
   MapPin,
   Pencil,
@@ -15,13 +16,19 @@ import {
 import { LinkButton } from "@/components/ui/button";
 import { StatCard } from "@/components/dashboard/stat-card";
 import { EventStatusBadge } from "@/components/dashboard/event-status-badge";
-import { getMyEvents, getOrganizerStats } from "@/lib/data/dashboard";
+import {
+  getEventsAccountingSummary,
+  getMyEvents,
+  getOrganizerStats,
+  type EventAccountingSummary,
+} from "@/lib/data/dashboard";
 import {
   countdownLabel,
   displayFillPercent,
   formatDateShort,
   formatPrice,
 } from "@/lib/format";
+import { getTierTheme } from "@/lib/tier-theme";
 import type { Event } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Tableau de bord" };
@@ -31,6 +38,10 @@ export default async function DashboardPage() {
     getOrganizerStats(),
     getMyEvents(),
   ]);
+  const recentEvents = events.slice(0, 5);
+  const summaries = await getEventsAccountingSummary(
+    recentEvents.map((e) => e.id)
+  );
 
   return (
     <div className="space-y-5 sm:space-y-8">
@@ -108,9 +119,9 @@ export default async function DashboardPage() {
           </div>
         ) : (
           <ul className="divide-y divide-slate-100">
-            {events.slice(0, 5).map((event) => (
+            {recentEvents.map((event) => (
               <li key={event.id}>
-                <RecentEventRow event={event} />
+                <RecentEventRow event={event} summary={summaries[event.id]} />
               </li>
             ))}
           </ul>
@@ -124,9 +135,17 @@ export default async function DashboardPage() {
 const QUICK_ACTION_CLASS =
   "flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-50 px-2 text-xs font-medium text-slate-600 ring-1 ring-slate-200 transition-colors hover:bg-white hover:text-slate-900";
 
-function RecentEventRow({ event }: { event: Event }) {
+function RecentEventRow({
+  event,
+  summary,
+}: {
+  event: Event;
+  summary?: EventAccountingSummary;
+}) {
   const capacity = event.capacity || 0;
-  const sold = event.tickets_sold || 0;
+  const sold = summary ? summary.onlineTickets : event.tickets_sold || 0;
+  const revenue = summary ? summary.onlineRevenue : sold * event.price;
+  const categories = summary?.categories ?? [];
   const pct = capacity > 0 ? Math.min(100, Math.round((sold / capacity) * 100)) : 0;
   const fillPercent = displayFillPercent(event);
   const countdown = countdownLabel(event);
@@ -201,7 +220,7 @@ function RecentEventRow({ event }: { event: Event }) {
             vendus
           </span>
           <span className="font-semibold text-slate-700">
-            {formatPrice(sold * event.price)}
+            {formatPrice(revenue)}
           </span>
         </div>
         <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
@@ -210,6 +229,25 @@ function RecentEventRow({ event }: { event: Event }) {
             style={{ width: `${Math.max(pct, sold > 0 ? 3 : 0)}%` }}
           />
         </div>
+        {categories.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {categories.map((c) => {
+              const theme = getTierTheme(c.name);
+              return (
+                <span
+                  key={c.name}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200"
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${theme.dot}`} />
+                  <span>{c.name} :</span>
+                  <strong className="font-semibold text-slate-900">
+                    {c.total.toLocaleString("fr-FR")}
+                  </strong>
+                </span>
+              );
+            })}
+          </div>
+        )}
         {fillPercent !== null && (
           <p className="mt-1.5 text-xs text-amber-600">
             Jauge affichée au public : {fillPercent} %
@@ -218,6 +256,13 @@ function RecentEventRow({ event }: { event: Event }) {
       </div>
 
       <div className="mt-3 flex gap-2">
+        <Link
+          href={`/dashboard/evenements/${event.id}/statistiques`}
+          className={QUICK_ACTION_CLASS}
+        >
+          <BarChart3 className="h-4 w-4 shrink-0" />
+          Statistiques
+        </Link>
         <Link
           href={`/dashboard/evenements/${event.id}/participants`}
           className={QUICK_ACTION_CLASS}
