@@ -17,13 +17,18 @@ import {
 import { LinkButton } from "@/components/ui/button";
 import { EventStatusBadge } from "@/components/dashboard/event-status-badge";
 import { DeleteEventButton } from "@/components/dashboard/delete-event-button";
-import { getManageableEvents } from "@/lib/data/dashboard";
+import {
+  getEventsAccountingSummary,
+  getManageableEvents,
+  type EventAccountingSummary,
+} from "@/lib/data/dashboard";
 import {
   countdownLabel,
   displayFillPercent,
   formatDateShort,
   formatPrice,
 } from "@/lib/format";
+import { getTierTheme } from "@/lib/tier-theme";
 import type { Event } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Mes événements" };
@@ -34,6 +39,9 @@ export default async function MesEvenementsPage() {
     ...owned.map((event) => ({ event, isOwner: true })),
     ...collaborated.map((event) => ({ event, isOwner: false })),
   ];
+  const summaries = await getEventsAccountingSummary(
+    rows.map((r) => r.event.id)
+  );
 
   return (
     <div className="space-y-6">
@@ -67,7 +75,12 @@ export default async function MesEvenementsPage() {
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 xl:grid-cols-3">
           {rows.map(({ event, isOwner }) => (
-            <EventCard key={event.id} event={event} isOwner={isOwner} />
+            <EventCard
+              key={event.id}
+              event={event}
+              isOwner={isOwner}
+              summary={summaries[event.id]}
+            />
           ))}
         </div>
       )}
@@ -79,9 +92,18 @@ export default async function MesEvenementsPage() {
 const ACTION_CLASS =
   "flex min-h-11 items-center gap-1.5 rounded-lg bg-white px-2.5 text-sm text-slate-600 ring-1 ring-slate-200 hover:text-slate-900 sm:min-h-0 sm:bg-transparent sm:px-2 sm:py-1 sm:ring-0 sm:hover:bg-white";
 
-function EventCard({ event, isOwner }: { event: Event; isOwner: boolean }) {
+function EventCard({
+  event,
+  isOwner,
+  summary,
+}: {
+  event: Event;
+  isOwner: boolean;
+  summary?: EventAccountingSummary;
+}) {
   const capacity = event.capacity || 0;
-  const sold = event.tickets_sold || 0;
+  const sold = summary ? summary.onlineTickets : event.tickets_sold || 0;
+  const categories = summary?.categories ?? [];
   const pct = capacity > 0 ? Math.min(100, Math.round((sold / capacity) * 100)) : 0;
   const fillPercent = displayFillPercent(event);
   const countdown = countdownLabel(event);
@@ -156,6 +178,25 @@ function EventCard({ event, isOwner }: { event: Event; isOwner: boolean }) {
               style={{ width: `${pct}%` }}
             />
           </div>
+          {categories.length > 0 && (
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {categories.map((c) => {
+                const theme = getTierTheme(c.name);
+                return (
+                  <span
+                    key={c.name}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200"
+                  >
+                    <span className={`h-1.5 w-1.5 rounded-full ${theme.dot}`} />
+                    <span>{c.name} :</span>
+                    <strong className="font-semibold text-slate-900">
+                      {c.total.toLocaleString("fr-FR")}
+                    </strong>
+                  </span>
+                );
+              })}
+            </div>
+          )}
           {fillPercent !== null && (
             <p className="mt-1.5 text-xs text-amber-600">
               Jauge affichée au public : {fillPercent} % (vos chiffres réels

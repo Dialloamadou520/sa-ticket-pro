@@ -84,11 +84,26 @@ export async function getManageableEventById(
 
 export async function getOrganizerStats(): Promise<OrganizerStats> {
   const events = await getMyEvents();
+  if (!isSupabaseConfigured || events.length === 0) {
+    return {
+      totalEvents: events.length,
+      publishedEvents: events.filter((e) => e.status === "published").length,
+      totalTicketsSold: events.reduce((s, e) => s + e.tickets_sold, 0),
+      totalRevenue: events.reduce((s, e) => s + e.tickets_sold * e.price, 0),
+    };
+  }
+  const summaries = await getEventsAccountingSummary(events.map((e) => e.id));
   return {
     totalEvents: events.length,
     publishedEvents: events.filter((e) => e.status === "published").length,
-    totalTicketsSold: events.reduce((s, e) => s + e.tickets_sold, 0),
-    totalRevenue: events.reduce((s, e) => s + e.tickets_sold * e.price, 0),
+    totalTicketsSold: events.reduce(
+      (s, e) => s + (summaries[e.id]?.onlineTickets ?? e.tickets_sold),
+      0
+    ),
+    totalRevenue: events.reduce(
+      (s, e) => s + (summaries[e.id]?.onlineRevenue ?? e.tickets_sold * e.price),
+      0
+    ),
   };
 }
 
@@ -385,9 +400,41 @@ export interface DailySales {
 
 export interface CategorySales {
   name: string;
+  /** Prix unitaire de référence (FCFA) ou null si mixte. */
+  unitPrice: number | null;
+  /** Billets vendus en ligne. */
   tickets: number;
+  /** Recettes des billets vendus en ligne (hors frais de service). */
   revenue: number;
+  /** Entrées scannées parmi les billets vendus en ligne. */
   scanned: number;
+  /** Billets physiques imprimés pour cette catégorie. */
+  physical: number;
+  /** Valeur faciale des billets physiques imprimés pour cette catégorie. */
+  physicalRevenue: number;
+  /** Invitations gratuites pour cette catégorie. */
+  invitations: number;
+  /** Total des billets de la catégorie (en ligne + physiques + invitations, hors équipe). */
+  total: number;
+  /** Total des entrées scannées de la catégorie (toutes origines, hors équipe). */
+  totalScanned: number;
+}
+
+export interface EventCategorySummary {
+  name: string;
+  online: number;
+  physical: number;
+  invitations: number;
+  total: number;
+  revenue: number;
+}
+
+export interface EventAccountingSummary {
+  onlineTickets: number;
+  onlineRevenue: number;
+  physicalTickets: number;
+  invitations: number;
+  categories: EventCategorySummary[];
 }
 
 export interface EventSalesStats {
@@ -400,19 +447,154 @@ export interface EventSalesStats {
   invitationsScanned: number;
   physical: number;
   physicalScanned: number;
+  physicalRevenue: number;
+  totalAllTickets: number;
+  totalAllScanned: number;
 }
 
 type SalesTicketRow = Pick<
   Ticket,
-  "created_at" | "price" | "status" | "tier_name" | "ticket_type" | "is_invitation" | "is_physical" | "is_team"
+  "event_id" | "created_at" | "price" | "status" | "tier_name" | "ticket_type" | "is_invitation" | "is_physical" | "is_team"
 >;
 
 const DAY_MS = 86_400_000;
 
+async function fetchActiveTicketsForEvents(
+  admin: ReturnType<typeof createAdminClient>,
+  eventIds: string[]
+): Promise<SalesTicketRow[]> {
+  if (eventIds.length === 0) return [];
+  const rows: SalesTicketRow[] = [];
+  const PAGE = 1000;
+  let columns =
+    "event_id, created_at, price, status, tier_name, ticket_type, is_invitation, is_physical, is_team";
+  for (let from = 0; ; from += PAGE) {
+    let { data, error } = await admin
+      .from("tickets")
+      .select(columns)
+      .in("event_id", eventIds)
+      .in("status", ["valid", "used"])
+      .order("created_at")
+      .range(from, from + PAGE - 1);
+    if (error && from === 0 && columns.includes("is_team")) {
+      columns =
+        "event_id, created_at, price, status, tier_name, ticket_type, is_invitation, is_physical";
+      ({ data, error } = await admin
+        .from("tickets")
+        .select(columns)
+        .in("event_id", eventIds)
+        .in("status", ["valid", "used"])
+        .order("created_at")
+        .range(from, from + PAGE - 1));
+    }
+    if (error && from === 0 && columns.includes("is_physical")) {
+      columns =
+        "event_id, created_at, price, status, tier_name, ticket_type, is_invitation";
+      ({ data, error } = await admin
+        .from("tickets")
+        .select(columns)
+        .in("event_id", eventIds)
+        .in("status", ["valid", "used"])
+        .order("created_at")
+        .range(from, from + PAGE - 1));
+    }
+    const page = (data as unknown as SalesTicketRow[]) ?? [];
+    rows.push(...page);
+    if (page.length < PAGE) break;
+  }
+  return rows.filter((t) => !t.is_team);
+}
+
 /**
- * Ventes d'un événement par jour (UTC = heure du Sénégal) et par catégorie.
- * Seuls les billets valides ou utilisés comptent ; les invitations sont
- * comptées à part et ne génèrent aucun revenu.
+ * Résumé comptable par catégorie pour une liste d'événements (utilisé sur
+ * /dashboard et /dashboard/evenements). Exclut toujours les tickets équipe.
+ */
+export async function getEventsAccountingSummary(
+  eventIds: string[]
+): Promise<Record<string, EventAccountingSummary>> {
+  const result: Record<string, EventAccountingSummary> = {};
+  if (!isSupabaseConfigured || eventIds.length === 0) return result;
+
+  const admin = createAdminClient();
+  const [rows, tiersRes] = await Promise.all([
+    fetchActiveTicketsForEvents(admin, eventIds),
+    admin
+      .from("ticket_tiers")
+      .select("event_id, name, sort_order, price")
+      .in("event_id", eventIds)
+      .order("sort_order", { ascending: true })
+      .order("price", { ascending: true }),
+  ]);
+
+  const byEvent = new Map<string, Map<string, EventCategorySummary>>();
+  for (const id of eventIds) {
+    byEvent.set(id, new Map());
+    result[id] = {
+      onlineTickets: 0,
+      onlineRevenue: 0,
+      physicalTickets: 0,
+      invitations: 0,
+      categories: [],
+    };
+  }
+
+  // Pré-remplit les catégories configurées dans l'ordre défini par l'organisateur
+  for (const tier of (tiersRes.data ?? []) as Array<{ event_id: string; name: string }>) {
+    const map = byEvent.get(tier.event_id);
+    if (map && !map.has(tier.name)) {
+      map.set(tier.name, {
+        name: tier.name,
+        online: 0,
+        physical: 0,
+        invitations: 0,
+        total: 0,
+        revenue: 0,
+      });
+    }
+  }
+
+  for (const t of rows) {
+    const summary = result[t.event_id];
+    const map = byEvent.get(t.event_id);
+    if (!summary || !map) continue;
+    const name = t.tier_name ?? TICKET_TYPE_LABELS[t.ticket_type];
+    const cat = map.get(name) ?? {
+      name,
+      online: 0,
+      physical: 0,
+      invitations: 0,
+      total: 0,
+      revenue: 0,
+    };
+    if (t.is_invitation) {
+      cat.invitations += 1;
+      summary.invitations += 1;
+    } else if (t.is_physical) {
+      cat.physical += 1;
+      summary.physicalTickets += 1;
+    } else {
+      cat.online += 1;
+      cat.revenue += t.price;
+      summary.onlineTickets += 1;
+      summary.onlineRevenue += t.price;
+    }
+    cat.total += 1;
+    map.set(name, cat);
+  }
+
+  for (const id of eventIds) {
+    const map = byEvent.get(id);
+    if (!map) continue;
+    result[id].categories = [...map.values()];
+  }
+
+  return result;
+}
+
+/**
+ * Ventes d'un événement par jour (UTC = heure du Sénégal) et comptabilité par
+ * catégorie (en ligne, billets physiques, invitations). Les tickets équipe
+ * Super Admin sont toujours exclus.
  */
 export async function getEventSalesStats(event: Event): Promise<EventSalesStats> {
   const empty: EventSalesStats = {
@@ -425,67 +607,94 @@ export async function getEventSalesStats(event: Event): Promise<EventSalesStats>
     invitationsScanned: 0,
     physical: 0,
     physicalScanned: 0,
+    physicalRevenue: 0,
+    totalAllTickets: 0,
+    totalAllScanned: 0,
   };
   if (!isSupabaseConfigured) return empty;
 
   const admin = createAdminClient();
-  const rows: SalesTicketRow[] = [];
-  const PAGE = 1000;
-  let columns = "created_at, price, status, tier_name, ticket_type, is_invitation, is_physical, is_team";
-  for (let from = 0; ; from += PAGE) {
-    let { data, error } = await admin
-      .from("tickets")
-      .select(columns)
+  const [rows, tiersRes] = await Promise.all([
+    fetchActiveTicketsForEvents(admin, [event.id]),
+    admin
+      .from("ticket_tiers")
+      .select("name, price, sort_order")
       .eq("event_id", event.id)
-      .in("status", ["valid", "used"])
-      .order("created_at")
-      .range(from, from + PAGE - 1);
-    if (error && from === 0 && columns.includes("is_team")) {
-      // migration 0027 pas encore appliquée
-      columns = "created_at, price, status, tier_name, ticket_type, is_invitation, is_physical";
-      ({ data, error } = await admin
-        .from("tickets")
-        .select(columns)
-        .eq("event_id", event.id)
-        .in("status", ["valid", "used"])
-        .order("created_at")
-        .range(from, from + PAGE - 1));
-    }
-    if (error && from === 0 && columns.includes("is_physical")) {
-      // migration 0022 pas encore appliquée
-      columns = "created_at, price, status, tier_name, ticket_type, is_invitation";
-      ({ data, error } = await admin
-        .from("tickets")
-        .select(columns)
-        .eq("event_id", event.id)
-        .in("status", ["valid", "used"])
-        .order("created_at")
-        .range(from, from + PAGE - 1));
-    }
-    const page = (data as unknown as SalesTicketRow[]) ?? [];
-    rows.push(...page);
-    if (page.length < PAGE) break;
-  }
+      .order("sort_order", { ascending: true })
+      .order("price", { ascending: true }),
+  ]);
 
-  const sales = rows.filter((t) => !t.is_invitation && !t.is_physical && !t.is_team);
+  const sales = rows.filter((t) => !t.is_invitation && !t.is_physical);
   const invitations = rows.filter((t) => t.is_invitation);
   const physical = rows.filter((t) => t.is_physical);
 
   const byCategory = new Map<string, CategorySales>();
-  const byDay = new Map<string, { tickets: number; revenue: number }>();
-  for (const t of sales) {
-    const name = t.tier_name ?? TICKET_TYPE_LABELS[t.ticket_type];
-    const cat = byCategory.get(name) ?? { name, tickets: 0, revenue: 0, scanned: 0 };
-    cat.tickets += 1;
-    cat.revenue += t.price;
-    if (t.status === "used") cat.scanned += 1;
-    byCategory.set(name, cat);
+  const tierPrices = new Map<string, number>();
 
-    const key = t.created_at.slice(0, 10);
-    const day = byDay.get(key) ?? { tickets: 0, revenue: 0 };
-    day.tickets += 1;
-    day.revenue += t.price;
-    byDay.set(key, day);
+  for (const tier of (tiersRes.data ?? []) as Array<{ name: string; price: number }>) {
+    tierPrices.set(tier.name, tier.price);
+    if (!byCategory.has(tier.name)) {
+      byCategory.set(tier.name, {
+        name: tier.name,
+        unitPrice: tier.price,
+        tickets: 0,
+        revenue: 0,
+        scanned: 0,
+        physical: 0,
+        physicalRevenue: 0,
+        invitations: 0,
+        total: 0,
+        totalScanned: 0,
+      });
+    }
+  }
+
+  const getOrCreate = (name: string, fallbackPrice: number | null): CategorySales => {
+    const existing = byCategory.get(name);
+    if (existing) return existing;
+    const created: CategorySales = {
+      name,
+      unitPrice: tierPrices.get(name) ?? fallbackPrice,
+      tickets: 0,
+      revenue: 0,
+      scanned: 0,
+      physical: 0,
+      physicalRevenue: 0,
+      invitations: 0,
+      total: 0,
+      totalScanned: 0,
+    };
+    byCategory.set(name, created);
+    return created;
+  };
+
+  const byDay = new Map<string, { tickets: number; revenue: number }>();
+  for (const t of rows) {
+    const name = t.tier_name ?? TICKET_TYPE_LABELS[t.ticket_type];
+    const cat = getOrCreate(name, t.is_invitation ? null : t.price);
+    const isUsed = t.status === "used";
+
+    if (t.is_invitation) {
+      cat.invitations += 1;
+    } else if (t.is_physical) {
+      cat.physical += 1;
+      cat.physicalRevenue += t.price;
+      if (cat.unitPrice === null) cat.unitPrice = t.price;
+    } else {
+      cat.tickets += 1;
+      cat.revenue += t.price;
+      if (isUsed) cat.scanned += 1;
+      if (cat.unitPrice === null) cat.unitPrice = t.price;
+
+      const key = t.created_at.slice(0, 10);
+      const day = byDay.get(key) ?? { tickets: 0, revenue: 0 };
+      day.tickets += 1;
+      day.revenue += t.price;
+      byDay.set(key, day);
+    }
+
+    cat.total += 1;
+    if (isUsed) cat.totalScanned += 1;
   }
 
   const daily: DailySales[] = [];
@@ -507,9 +716,14 @@ export async function getEventSalesStats(event: Event): Promise<EventSalesStats>
     }
   }
 
+  const categories = [...byCategory.values()].sort(
+    (a, b) => b.total - a.total || (a.unitPrice ?? 0) - (b.unitPrice ?? 0)
+  );
+  const physicalRevenue = physical.reduce((s, t) => s + t.price, 0);
+
   return {
     daily,
-    categories: [...byCategory.values()].sort((a, b) => b.tickets - a.tickets),
+    categories,
     totalTickets: sales.length,
     totalRevenue: sales.reduce((s, t) => s + t.price, 0),
     scanned: sales.filter((t) => t.status === "used").length,
@@ -517,5 +731,8 @@ export async function getEventSalesStats(event: Event): Promise<EventSalesStats>
     invitationsScanned: invitations.filter((t) => t.status === "used").length,
     physical: physical.length,
     physicalScanned: physical.filter((t) => t.status === "used").length,
+    physicalRevenue,
+    totalAllTickets: rows.length,
+    totalAllScanned: rows.filter((t) => t.status === "used").length,
   };
 }
