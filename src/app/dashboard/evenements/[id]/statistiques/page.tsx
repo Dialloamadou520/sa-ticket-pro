@@ -62,9 +62,11 @@ export default async function EventStatsPage({
     ...(showPhysical
       ? [
           {
-            label: "Billets physiques",
-            value: stats.physical.toLocaleString("fr-FR"),
-            sub: `${stats.physicalScanned} entrée${stats.physicalScanned > 1 ? "s" : ""}`,
+            label: "Physiques scannés",
+            value: stats.physicalScanned.toLocaleString("fr-FR"),
+            sub: `sur ${stats.physical.toLocaleString("fr-FR")} imprimé${stats.physical > 1 ? "s" : ""}${
+              isOwner ? ` · ${formatPrice(stats.physicalScannedRevenue)}` : ""
+            }`,
             icon: Printer,
             tone: "bg-slate-100 text-slate-700",
           },
@@ -135,6 +137,8 @@ export default async function EventStatsPage({
             totals={{
               tickets: stats.totalTickets,
               physical: stats.physical,
+              physicalScanned: stats.physicalScanned,
+              physicalScannedRevenue: stats.physicalScannedRevenue,
               invitations: stats.invitations,
               total: stats.totalAllTickets,
               totalScanned: stats.totalAllScanned,
@@ -177,9 +181,15 @@ export default async function EventStatsPage({
                       )}
                       <span>En ligne : {c.tickets.toLocaleString("fr-FR")}</span>
                       {showPhysical && (
-                        <span>
-                          Physiques : {c.physical.toLocaleString("fr-FR")}
-                        </span>
+                        <>
+                          <span>
+                            Physiques : {c.physical.toLocaleString("fr-FR")}
+                          </span>
+                          <span className="font-medium text-emerald-700">
+                            Phys. scannés :{" "}
+                            {c.physicalScanned.toLocaleString("fr-FR")}
+                          </span>
+                        </>
                       )}
                       {showInvitations && (
                         <span>
@@ -191,9 +201,17 @@ export default async function EventStatsPage({
                       </span>
                     </div>
                     {isOwner && (
-                      <p className="text-xs font-semibold text-brand-700">
-                        Recettes en ligne : {formatPrice(c.revenue)}
-                      </p>
+                      <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs font-semibold">
+                        <span className="text-brand-700">
+                          En ligne : {formatPrice(c.revenue)}
+                        </span>
+                        {showPhysical && (
+                          <span className="text-emerald-700">
+                            Phys. scannés :{" "}
+                            {formatPrice(c.physicalScannedRevenue)}
+                          </span>
+                        )}
+                      </div>
                     )}
                   </li>
                 );
@@ -211,9 +229,15 @@ export default async function EventStatsPage({
                     En ligne : {stats.totalTickets.toLocaleString("fr-FR")}
                   </span>
                   {showPhysical && (
-                    <span>
-                      Physiques : {stats.physical.toLocaleString("fr-FR")}
-                    </span>
+                    <>
+                      <span>
+                        Physiques : {stats.physical.toLocaleString("fr-FR")}
+                      </span>
+                      <span className="text-emerald-700">
+                        Phys. scannés :{" "}
+                        {stats.physicalScanned.toLocaleString("fr-FR")}
+                      </span>
+                    </>
                   )}
                   {showInvitations && (
                     <span>
@@ -225,9 +249,17 @@ export default async function EventStatsPage({
                   </span>
                 </div>
                 {isOwner && (
-                  <p className="mt-1 text-sm font-bold text-brand-700">
-                    Total recettes en ligne : {formatPrice(stats.totalRevenue)}
-                  </p>
+                  <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-sm font-bold">
+                    <span className="text-brand-700">
+                      En ligne : {formatPrice(stats.totalRevenue)}
+                    </span>
+                    {showPhysical && (
+                      <span className="text-emerald-700">
+                        Phys. scannés :{" "}
+                        {formatPrice(stats.physicalScannedRevenue)}
+                      </span>
+                    )}
+                  </div>
                 )}
               </li>
             </ul>
@@ -241,7 +273,12 @@ export default async function EventStatsPage({
                     <th className="px-4 py-3 text-right">Prix unitaire</th>
                     <th className="px-4 py-3 text-right">Vendus en ligne</th>
                     {showPhysical && (
-                      <th className="px-4 py-3 text-right">Physiques</th>
+                      <>
+                        <th className="px-4 py-3 text-right">Physiques</th>
+                        <th className="px-4 py-3 text-right">
+                          Physiques scannés
+                        </th>
+                      </>
                     )}
                     {showInvitations && (
                       <th className="px-4 py-3 text-right">Invitations</th>
@@ -249,8 +286,13 @@ export default async function EventStatsPage({
                     <th className="px-4 py-3 text-right">Total tickets</th>
                     <th className="px-4 py-3 text-right">Entrées</th>
                     {isOwner && (
-                      <th className="px-5 py-3 text-right">
+                      <th className="px-4 py-3 text-right">
                         Recettes en ligne
+                      </th>
+                    )}
+                    {isOwner && showPhysical && (
+                      <th className="px-5 py-3 text-right">
+                        Montant phys. scannés
                       </th>
                     )}
                   </tr>
@@ -275,9 +317,14 @@ export default async function EventStatsPage({
                           {c.tickets.toLocaleString("fr-FR")}
                         </td>
                         {showPhysical && (
-                          <td className="px-4 py-3 text-right text-slate-700">
-                            {c.physical.toLocaleString("fr-FR")}
-                          </td>
+                          <>
+                            <td className="px-4 py-3 text-right text-slate-700">
+                              {c.physical.toLocaleString("fr-FR")}
+                            </td>
+                            <td className="px-4 py-3 text-right font-semibold text-emerald-700">
+                              {c.physicalScanned.toLocaleString("fr-FR")}
+                            </td>
+                          </>
                         )}
                         {showInvitations && (
                           <td className="px-4 py-3 text-right text-slate-700">
@@ -291,8 +338,13 @@ export default async function EventStatsPage({
                           {c.totalScanned.toLocaleString("fr-FR")}
                         </td>
                         {isOwner && (
-                          <td className="px-5 py-3 text-right font-semibold text-brand-700">
+                          <td className="px-4 py-3 text-right font-semibold text-brand-700">
                             {formatPrice(c.revenue)}
+                          </td>
+                        )}
+                        {isOwner && showPhysical && (
+                          <td className="px-5 py-3 text-right font-semibold text-emerald-700">
+                            {formatPrice(c.physicalScannedRevenue)}
                           </td>
                         )}
                       </tr>
@@ -307,9 +359,14 @@ export default async function EventStatsPage({
                       {stats.totalTickets.toLocaleString("fr-FR")}
                     </td>
                     {showPhysical && (
-                      <td className="px-4 py-3 text-right">
-                        {stats.physical.toLocaleString("fr-FR")}
-                      </td>
+                      <>
+                        <td className="px-4 py-3 text-right">
+                          {stats.physical.toLocaleString("fr-FR")}
+                        </td>
+                        <td className="px-4 py-3 text-right text-emerald-700">
+                          {stats.physicalScanned.toLocaleString("fr-FR")}
+                        </td>
+                      </>
                     )}
                     {showInvitations && (
                       <td className="px-4 py-3 text-right">
@@ -323,8 +380,13 @@ export default async function EventStatsPage({
                       {stats.totalAllScanned.toLocaleString("fr-FR")}
                     </td>
                     {isOwner && (
-                      <td className="px-5 py-3 text-right text-brand-700">
+                      <td className="px-4 py-3 text-right text-brand-700">
                         {formatPrice(stats.totalRevenue)}
+                      </td>
+                    )}
+                    {isOwner && showPhysical && (
+                      <td className="px-5 py-3 text-right text-emerald-700">
+                        {formatPrice(stats.physicalScannedRevenue)}
                       </td>
                     )}
                   </tr>

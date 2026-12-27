@@ -38,7 +38,7 @@ export default async function PhysicalTicketsPage({
   const { id } = await params;
   const manageable = await getManageableEventById(id);
   if (!manageable) notFound();
-  const { event } = manageable;
+  const { event, isOwner } = manageable;
 
   const [{ ready, batches }, tiers, designs] = await Promise.all([
     getPhysicalBatches(id),
@@ -47,14 +47,30 @@ export default async function PhysicalTicketsPage({
   ]);
 
   const defaultCategory = TICKET_TYPE_LABELS[event.ticket_type];
+  const byCategory = new Map<
+    string,
+    { name: string; active: number; scanned: number; scannedRevenue: number }
+  >();
   const rows: PhysicalBatchRow[] = batches.map((b) => {
     const tier = tiers.find((t) => t.id === b.tier_id);
     const category = b.tier_name ?? defaultCategory;
+    const unitPrice = b.price ?? (tier ? tier.price : event.price);
+    const active = Math.max(0, b.quantity - b.cancelled);
+    const acc = byCategory.get(category) ?? {
+      name: category,
+      active: 0,
+      scanned: 0,
+      scannedRevenue: 0,
+    };
+    acc.active += active;
+    acc.scanned += b.scanned;
+    acc.scannedRevenue += b.scanned * unitPrice;
+    byCategory.set(category, acc);
     return {
       id: b.id,
       label: b.label,
       category,
-      price: formatPrice(b.price ?? (tier ? tier.price : event.price)),
+      price: formatPrice(unitPrice),
       color: getTierTheme(category).pdf,
       quantity: b.quantity,
       firstNumber: b.first_number,
@@ -64,6 +80,13 @@ export default async function PhysicalTicketsPage({
       date: formatDateShort(b.created_at),
     };
   });
+  const categoryBreakdown = [...byCategory.values()].sort(
+    (a, b) => b.scanned - a.scanned || b.active - a.active
+  );
+  const totalScannedRevenue = categoryBreakdown.reduce(
+    (s, c) => s + c.scannedRevenue,
+    0
+  );
 
   // Catégories proposées : celles vendues en ligne, puis celles créées pour
   // des lots papier précédents (dernier prix utilisé), sinon la catégorie
@@ -104,9 +127,88 @@ export default async function PhysicalTicketsPage({
         </h1>
         <p className="text-sm text-slate-500">
           {total.toLocaleString("fr-FR")} billet{total > 1 ? "s" : ""} papier ·{" "}
-          {scanned.toLocaleString("fr-FR")} entrée{scanned > 1 ? "s" : ""}
+          {scanned.toLocaleString("fr-FR")} scanné{scanned > 1 ? "s" : ""}
+          {isOwner && scanned > 0 && ` · ${formatPrice(totalScannedRevenue)}`}
         </p>
       </div>
+
+      {categoryBreakdown.length > 0 && (
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+          <div className="border-b border-slate-100 px-4 py-3 sm:px-5">
+            <h2 className="text-sm font-semibold text-slate-900">
+              Tickets physiques scannés par catégorie
+            </h2>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="border-b border-slate-100 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5 sm:px-5">Catégorie</th>
+                  <th className="px-3 py-2.5 text-right">Imprimés</th>
+                  <th className="px-3 py-2.5 text-right">Scannés</th>
+                  <th className="px-3 py-2.5 text-right">Non scannés</th>
+                  {isOwner && (
+                    <th className="px-4 py-2.5 text-right sm:px-5">
+                      Montant scanné
+                    </th>
+                  )}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {categoryBreakdown.map((c) => {
+                  const theme = getTierTheme(c.name);
+                  const remaining = Math.max(0, c.active - c.scanned);
+                  return (
+                    <tr key={c.name} className="hover:bg-slate-50/60">
+                      <td className="px-4 py-2.5 font-medium text-slate-900 sm:px-5">
+                        <span className="flex items-center gap-2">
+                          <span
+                            className={`h-2.5 w-2.5 shrink-0 rounded-full ${theme.dot}`}
+                          />
+                          {c.name}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-right text-slate-700">
+                        {c.active.toLocaleString("fr-FR")}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-semibold text-emerald-700">
+                        {c.scanned.toLocaleString("fr-FR")}
+                      </td>
+                      <td className="px-3 py-2.5 text-right text-slate-500">
+                        {remaining.toLocaleString("fr-FR")}
+                      </td>
+                      {isOwner && (
+                        <td className="px-4 py-2.5 text-right font-semibold text-emerald-700 sm:px-5">
+                          {formatPrice(c.scannedRevenue)}
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot className="border-t-2 border-slate-200 bg-slate-50 font-bold text-slate-900">
+                <tr>
+                  <td className="px-4 py-2.5 sm:px-5">TOTAL</td>
+                  <td className="px-3 py-2.5 text-right">
+                    {total.toLocaleString("fr-FR")}
+                  </td>
+                  <td className="px-3 py-2.5 text-right text-emerald-700">
+                    {scanned.toLocaleString("fr-FR")}
+                  </td>
+                  <td className="px-3 py-2.5 text-right text-slate-600">
+                    {Math.max(0, total - scanned).toLocaleString("fr-FR")}
+                  </td>
+                  {isOwner && (
+                    <td className="px-4 py-2.5 text-right text-emerald-700 sm:px-5">
+                      {formatPrice(totalScannedRevenue)}
+                    </td>
+                  )}
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+      )}
 
       <PhysicalTickets
         eventId={id}

@@ -16,6 +16,8 @@ export function DownloadCategoryAccounting({
   totals: {
     tickets: number;
     physical: number;
+    physicalScanned: number;
+    physicalScannedRevenue: number;
     invitations: number;
     total: number;
     totalScanned: number;
@@ -31,33 +33,36 @@ export function DownloadCategoryAccounting({
       "Catégorie",
       "Prix unitaire (FCFA)",
       "Vendus en ligne",
-      ...(showPhysical ? ["Billets physiques"] : []),
+      ...(showPhysical ? ["Billets physiques", "Physiques scannés"] : []),
       ...(showInvitations ? ["Invitations"] : []),
       "Total tickets",
       "Entrées scannées",
       ...(showRevenue ? ["Recettes en ligne (FCFA)"] : []),
+      ...(showRevenue && showPhysical ? ["Montant physiques scannés (FCFA)"] : []),
     ];
 
     const dataRows = categories.map((c) => [
       c.name,
       c.unitPrice !== null ? c.unitPrice : "",
       c.tickets,
-      ...(showPhysical ? [c.physical] : []),
+      ...(showPhysical ? [c.physical, c.physicalScanned] : []),
       ...(showInvitations ? [c.invitations] : []),
       c.total,
       c.totalScanned,
       ...(showRevenue ? [c.revenue] : []),
+      ...(showRevenue && showPhysical ? [c.physicalScannedRevenue] : []),
     ]);
 
     const totalRow = [
       "TOTAL",
       "",
       totals.tickets,
-      ...(showPhysical ? [totals.physical] : []),
+      ...(showPhysical ? [totals.physical, totals.physicalScanned] : []),
       ...(showInvitations ? [totals.invitations] : []),
       totals.total,
       totals.totalScanned,
       ...(showRevenue ? [totals.revenue] : []),
+      ...(showRevenue && showPhysical ? [totals.physicalScannedRevenue] : []),
     ];
 
     const csv = [

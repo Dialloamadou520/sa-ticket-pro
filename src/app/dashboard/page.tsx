@@ -243,6 +243,12 @@ function RecentEventRow({
                   <strong className="font-semibold text-slate-900">
                     {c.total.toLocaleString("fr-FR")}
                   </strong>
+                  {c.physical > 0 && (
+                    <span className="text-emerald-700">
+                      ({c.physicalScanned.toLocaleString("fr-FR")} phys. scanné
+                      {c.physicalScanned > 1 ? "s" : ""})
+                    </span>
+                  )}
                 </span>
               );
             })}
