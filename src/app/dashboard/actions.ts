@@ -195,11 +195,23 @@ export async function createEvent(
   }
 
   const tiers = parseTiers(formData);
-  if (tiers.length > 0) {
-    values.price = Math.min(...tiers.map((t) => t.price));
-    const totalCapacity = tiers.reduce((s, t) => s + t.capacity, 0);
-    if (totalCapacity > 0) values.capacity = totalCapacity;
+  if (tiers.length === 0) {
+    return {
+      error:
+        "Précisez au moins une catégorie de ticket (ex. Prévente, Classique, VIP).",
+    };
   }
+  if (tiers.some((t) => t.name.toLowerCase() === "standard")) {
+    return {
+      error:
+        "Précisez le nom exact de la catégorie (ex. Prévente, Classique, VIP) au lieu de « Standard ».",
+    };
+  }
+  values.price = Math.min(...tiers.map((t) => t.price));
+  values.capacity = tiers.reduce((s, t) => s + t.capacity, 0);
+  values.ticket_type = tiers.every((t) => t.price === 0)
+    ? "gratuit"
+    : "standard";
 
   const supabase = await createClient();
   const row = {
@@ -242,11 +254,23 @@ export async function updateEvent(
 
   const values = parseEvent(formData);
   const tiers = parseTiers(formData);
-  if (tiers.length > 0) {
-    values.price = Math.min(...tiers.map((t) => t.price));
-    const totalCapacity = tiers.reduce((s, t) => s + t.capacity, 0);
-    if (totalCapacity > 0) values.capacity = totalCapacity;
+  if (tiers.length === 0) {
+    return {
+      error:
+        "Précisez au moins une catégorie de ticket (ex. Prévente, Classique, VIP).",
+    };
   }
+  if (tiers.some((t) => t.name.toLowerCase() === "standard")) {
+    return {
+      error:
+        "Précisez le nom exact de la catégorie (ex. Prévente, Classique, VIP) au lieu de « Standard ».",
+    };
+  }
+  values.price = Math.min(...tiers.map((t) => t.price));
+  values.capacity = tiers.reduce((s, t) => s + t.capacity, 0);
+  values.ticket_type = tiers.every((t) => t.price === 0)
+    ? "gratuit"
+    : "standard";
 
   // Client service-role : un co-organisateur n'est pas propriétaire, le RLS
   // « events » bloquerait sa mise à jour. L'accès est déjà vérifié ci-dessus.
@@ -576,7 +600,24 @@ export async function createInvitations(
   const tiers = (event.tiers ?? []) as Pick<TicketTier, "id" | "name">[];
   const tierId = String(formData.get("tier_id") || "");
   const tier = tiers.find((t) => t.id === tierId) ?? null;
-  if (tiers.length > 0 && !tier) return { error: "Choisissez une catégorie de ticket." };
+  let tierName: string | null = tier?.name ?? null;
+  if (tiers.length > 0) {
+    if (!tier) return { error: "Choisissez une catégorie de ticket." };
+  } else {
+    const customCategory = String(formData.get("category_name") || "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (customCategory.length < 2 || customCategory.length > 40) {
+      return { error: "Précisez la catégorie de ticket (2 à 40 caractères)." };
+    }
+    if (customCategory.toLowerCase() === "standard") {
+      return {
+        error:
+          "Précisez le nom exact de la catégorie (ex. VIP, Presse, Invité) au lieu de « Standard ».",
+      };
+    }
+    tierName = customCategory;
+  }
 
   const supabase = await createClient();
   const {
@@ -590,7 +631,7 @@ export async function createInvitations(
     payment_id: null,
     ticket_type: ticketType,
     tier_id: tier?.id ?? null,
-    tier_name: tier?.name ?? null,
+    tier_name: tierName,
     price: 0,
     holder_name: name,
     holder_email: email || null,
@@ -615,7 +656,7 @@ export async function createInvitations(
 
   revalidatePath(`/dashboard/evenements/${eventId}/invitations`);
   revalidatePath(`/dashboard/evenements/${eventId}/participants`);
-  const label = `Invitation · ${tier?.name ?? TICKET_TYPE_LABELS[ticketType]}`;
+  const label = `Invitation · ${tierName ?? TICKET_TYPE_LABELS[ticketType]}`;
   return {
     tickets: ((data ?? []) as { id: string; qr_token: string }[]).map((t) => ({
       id: t.id,
@@ -675,13 +716,11 @@ type PhysicalCategory =
  *   tier:<id>    catégorie vendue en ligne
  *   phys:<lotId> catégorie papier déjà utilisée sur un lot précédent
  *   new          nouvelle catégorie papier (`new_name`, `new_price`)
- *   default      catégorie unique de l'événement (sans catégories)
  */
 async function resolvePhysicalCategory(
   admin: ReturnType<typeof createAdminClient>,
   eventId: string,
   tiers: Pick<TicketTier, "id" | "name" | "price">[],
-  eventPrice: number,
   formData: FormData
 ): Promise<PhysicalCategory> {
   const value = String(formData.get("category") || "");
@@ -710,6 +749,12 @@ async function resolvePhysicalCategory(
     if (name.length < 2 || name.length > 40) {
       return { error: "Nom de la catégorie : entre 2 et 40 caractères." };
     }
+    if (name.toLowerCase() === "standard") {
+      return {
+        error:
+          "Précisez le nom exact de la catégorie (ex. Prévente, Classique, VIP) au lieu de « Standard ».",
+      };
+    }
     const rawPrice = String(formData.get("new_price") || "0").replace(/\s/g, "");
     const price = Number(rawPrice);
     if (!Number.isInteger(price) || price < 0 || price > 10_000_000) {
@@ -718,10 +763,7 @@ async function resolvePhysicalCategory(
     return { tier: null, name, price, custom: true };
   }
 
-  if (value === "default" || (!value && tiers.length === 0)) {
-    return { tier: null, name: null, price: eventPrice ?? 0, custom: false };
-  }
-  return { error: "Choisissez une catégorie de ticket." };
+  return { error: "Précisez une catégorie de ticket." };
 }
 
 /**
@@ -757,7 +799,7 @@ export async function createPhysicalBatch(
   if (isEventPast(event)) return { error: "Cet événement est terminé." };
 
   const tiers = (event.tiers ?? []) as Pick<TicketTier, "id" | "name" | "price">[];
-  const category = await resolvePhysicalCategory(admin, eventId, tiers, event.price, formData);
+  const category = await resolvePhysicalCategory(admin, eventId, tiers, formData);
   if ("error" in category) return { error: category.error };
   const tier = category.tier;
 

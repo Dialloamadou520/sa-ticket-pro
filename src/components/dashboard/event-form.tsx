@@ -60,7 +60,13 @@ export function EventForm({ action, categories, event, submitLabel }: Props) {
           price: String(t.price),
           capacity: t.capacity ? String(t.capacity) : "",
         }))
-      : []
+      : [
+          {
+            name: "",
+            price: event ? String(event.price) : "",
+            capacity: event?.capacity ? String(event.capacity) : "",
+          },
+        ]
   );
 
   function updateTier(i: number, field: keyof TierRow, value: string) {
@@ -72,7 +78,7 @@ export function EventForm({ action, categories, event, submitLabel }: Props) {
     setTiers((rows) => [...rows, { name: "", price: "", capacity: "" }]);
   }
   function removeTier(i: number) {
-    setTiers((rows) => rows.filter((_, idx) => idx !== i));
+    setTiers((rows) => (rows.length > 1 ? rows.filter((_, idx) => idx !== i) : rows));
   }
 
   const tiersJson = JSON.stringify(
@@ -84,7 +90,6 @@ export function EventForm({ action, categories, event, submitLabel }: Props) {
         capacity: Number(t.capacity) || 0,
       }))
   );
-  const hasTiers = tiers.length > 0;
 
   useEffect(() => {
     if (state.success) {
@@ -178,26 +183,16 @@ export function EventForm({ action, categories, event, submitLabel }: Props) {
         />
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div>
-          <Label htmlFor="category_id">Catégorie</Label>
-          <Select id="category_id" name="category_id" defaultValue={event?.category_id ?? ""}>
-            <option value="">— Choisir —</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div>
-          <Label htmlFor="ticket_type">Type de ticket</Label>
-          <Select id="ticket_type" name="ticket_type" defaultValue={event?.ticket_type ?? "standard"}>
-            <option value="standard">Standard</option>
-            <option value="vip">VIP</option>
-            <option value="gratuit">Gratuit</option>
-          </Select>
-        </div>
+      <div>
+        <Label htmlFor="category_id">Catégorie d&apos;événement</Label>
+        <Select id="category_id" name="category_id" defaultValue={event?.category_id ?? ""}>
+          <option value="">— Choisir —</option>
+          {categories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </Select>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-3">
@@ -230,25 +225,79 @@ export function EventForm({ action, categories, event, submitLabel }: Props) {
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div>
-          <Label htmlFor="capacity">Nombre de places</Label>
-          <Input id="capacity" name="capacity" type="number" min={0} defaultValue={event?.capacity ?? 100} />
-          {hasTiers && (
-            <p className="mt-1 text-xs text-slate-400">
-              Ignoré : la capacité est la somme des places par catégorie.
+      <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <Label className="mb-0">Catégories de tickets *</Label>
+            <p className="text-xs text-slate-400">
+              Précisez toujours chaque catégorie de billet (ex. Prévente,
+              Classique, VIP, Tribune) avec son prix et son nombre de places.
             </p>
-          )}
+          </div>
         </div>
-        <div>
-          <Label htmlFor="price">Prix (FCFA)</Label>
-          <Input id="price" name="price" type="number" min={0} defaultValue={event?.price ?? 0} />
-          {hasTiers && (
-            <p className="mt-1 text-xs text-slate-400">
-              Ignoré : le prix dépend des catégories ci-dessous.
-            </p>
-          )}
+
+        <div className="mt-4 space-y-3">
+          <div className="hidden gap-2 text-xs font-medium text-slate-400 sm:grid sm:grid-cols-[1fr_120px_120px_40px]">
+            <span>Nom de la catégorie *</span>
+            <span>Prix (FCFA) *</span>
+            <span>Places (0 = illimité)</span>
+            <span />
+          </div>
+          {tiers.map((t, i) => (
+            <div
+              key={i}
+              className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-[1fr_120px_120px_40px] sm:border-0 sm:bg-transparent sm:p-0"
+            >
+              <Input
+                value={t.name}
+                required
+                minLength={2}
+                maxLength={40}
+                onChange={(e) => updateTier(i, "name", e.target.value)}
+                placeholder="Ex: Prévente, Classique, VIP"
+                className="col-span-2 sm:col-span-1"
+              />
+              <Input
+                type="number"
+                min={0}
+                required
+                value={t.price}
+                onChange={(e) => updateTier(i, "price", e.target.value)}
+                placeholder="Prix"
+              />
+              <Input
+                type="number"
+                min={0}
+                value={t.capacity}
+                onChange={(e) => updateTier(i, "capacity", e.target.value)}
+                placeholder="Places"
+              />
+              {tiers.length > 1 ? (
+                <button
+                  type="button"
+                  onClick={() => removeTier(i)}
+                  className="col-span-2 flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-300 text-sm text-slate-500 hover:bg-red-50 hover:text-red-600 sm:col-span-1 sm:w-10 sm:gap-0"
+                  aria-label="Supprimer la catégorie"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  <span className="sm:hidden">Supprimer</span>
+                </button>
+              ) : (
+                <span className="hidden sm:block" />
+              )}
+            </div>
+          ))}
         </div>
+
+        <button
+          type="button"
+          onClick={addTier}
+          className="mt-4 inline-flex items-center gap-2 rounded-xl border border-dashed border-slate-300 px-4 py-2 text-sm font-medium text-slate-600 hover:border-brand-400 hover:text-brand-600"
+        >
+          <Plus className="h-4 w-4" />
+          Ajouter une catégorie
+        </button>
+        <input type="hidden" name="tiers_json" value={tiersJson} />
       </div>
 
       <div>
@@ -270,76 +319,6 @@ export function EventForm({ action, categories, event, submitLabel }: Props) {
           ne sont pas modifiées et restent visibles uniquement par vous et
           l&apos;administrateur.
         </p>
-      </div>
-
-      <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <Label className="mb-0">Catégories de tickets (optionnel)</Label>
-            <p className="text-xs text-slate-400">
-              Ajoutez plusieurs catégories (ex. Standard, VIP, VVIP) avec leur
-              prix. L&apos;acheteur choisira la sienne. Laissez vide pour
-              utiliser le prix unique ci-dessus.
-            </p>
-          </div>
-        </div>
-
-        {tiers.length > 0 && (
-          <div className="mt-4 space-y-3">
-            <div className="hidden gap-2 text-xs font-medium text-slate-400 sm:grid sm:grid-cols-[1fr_120px_120px_40px]">
-              <span>Nom</span>
-              <span>Prix (FCFA)</span>
-              <span>Places (0 = illimité)</span>
-              <span />
-            </div>
-            {tiers.map((t, i) => (
-              <div
-                key={i}
-                className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-[1fr_120px_120px_40px] sm:border-0 sm:bg-transparent sm:p-0"
-              >
-                <Input
-                  value={t.name}
-                  onChange={(e) => updateTier(i, "name", e.target.value)}
-                  placeholder="Ex: VIP"
-                  className="col-span-2 sm:col-span-1"
-                />
-                <Input
-                  type="number"
-                  min={0}
-                  value={t.price}
-                  onChange={(e) => updateTier(i, "price", e.target.value)}
-                  placeholder="Prix"
-                />
-                <Input
-                  type="number"
-                  min={0}
-                  value={t.capacity}
-                  onChange={(e) => updateTier(i, "capacity", e.target.value)}
-                  placeholder="Places"
-                />
-                <button
-                  type="button"
-                  onClick={() => removeTier(i)}
-                  className="col-span-2 flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-300 text-sm text-slate-500 hover:bg-red-50 hover:text-red-600 sm:col-span-1 sm:w-10 sm:gap-0"
-                  aria-label="Supprimer la catégorie"
-                >
-                  <Trash2 className="h-4 w-4" />
-                  <span className="sm:hidden">Supprimer</span>
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-
-        <button
-          type="button"
-          onClick={addTier}
-          className="mt-4 inline-flex items-center gap-2 rounded-xl border border-dashed border-slate-300 px-4 py-2 text-sm font-medium text-slate-600 hover:border-brand-400 hover:text-brand-600"
-        >
-          <Plus className="h-4 w-4" />
-          Ajouter une catégorie
-        </button>
-        <input type="hidden" name="tiers_json" value={tiersJson} />
       </div>
 
       <div>
