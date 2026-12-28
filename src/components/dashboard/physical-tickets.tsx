@@ -130,8 +130,11 @@ export function PhysicalTickets({
         toast.error("Aucun billet valide dans ce lot.");
         return;
       }
-      const doc = await buildCustomDesignSheet(design, tickets, (done) =>
-        setBusy({ batchId: batch.id, kind: "design", done })
+      const doc = await buildCustomDesignSheet(
+        design,
+        tickets,
+        (done) => setBusy({ batchId: batch.id, kind: "design", done }),
+        sheetEvent(batch)
       );
       doc.save(`${fileBase(batch)}-design.pdf`);
     } catch (e) {
