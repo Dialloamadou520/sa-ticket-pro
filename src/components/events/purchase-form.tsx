@@ -16,6 +16,7 @@ import { discountFor } from "@/lib/payments/promo-discount";
 import { getTierTheme } from "@/lib/tier-theme";
 import { PAYMENT_PROVIDERS } from "@/lib/constants";
 import { ProviderLogo } from "@/components/payments/provider-logo";
+import { pickDesign, type TicketDesignMap } from "@/lib/tickets/ticket-design";
 import type { DiscountType, Event, PaymentProvider } from "@/lib/types";
 
 interface Pending {
@@ -57,9 +58,11 @@ async function lookupPromo(
 export function PurchaseForm({
   event,
   feePercent = DEFAULT_FEE_PERCENT,
+  designs,
 }: {
   event: Event;
   feePercent?: number;
+  designs?: TicketDesignMap;
 }) {
   const tiers = event.tiers ?? [];
   const [quantity, setQuantity] = useState(1);
@@ -72,6 +75,7 @@ export function PurchaseForm({
   const [promoLoading, setPromoLoading] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const selectedTier = tiers.find((t) => t.id === tierId) ?? null;
+  const selectedDesign = selectedTier ? pickDesign(designs, selectedTier.name) : undefined;
   const unitPrice = selectedTier ? selectedTier.price : event.price;
   const isFree = unitPrice <= 0;
   // Frais à la charge de l'organisateur : l'acheteur paie le prix affiché.
@@ -265,26 +269,54 @@ export function PurchaseForm({
             {tiers.map((t) => {
               const tt = getTierTheme(t.name);
               const active = tierId === t.id;
+              const tierDesign = pickDesign(designs, t.name);
               return (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => setTierId(t.id)}
-                  className={`flex w-full items-center justify-between rounded-xl border-2 px-4 py-3 text-left transition-colors ${
+                  className={`flex w-full items-center justify-between gap-3 rounded-xl border-2 px-4 py-3 text-left transition-colors ${
                     active ? tt.ring : "border-slate-200 hover:border-slate-300"
                   }`}
                 >
-                  <span className="flex items-center gap-2.5 font-medium text-slate-800">
-                    <span className={`h-3 w-3 rounded-full ${tt.dot}`} />
-                    {t.name}
+                  <span className="flex min-w-0 items-center gap-2.5 font-medium text-slate-800">
+                    {tierDesign ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={tierDesign.imageUrl}
+                        alt=""
+                        className="h-8 w-auto shrink-0 rounded border border-slate-200 object-cover"
+                        style={{ aspectRatio: `${tierDesign.widthMm} / ${tierDesign.heightMm}` }}
+                      />
+                    ) : (
+                      <span className={`h-3 w-3 shrink-0 rounded-full ${tt.dot}`} />
+                    )}
+                    <span className="truncate">{t.name}</span>
                   </span>
-                  <span className={`font-semibold ${active ? tt.text : "text-slate-700"}`}>
+                  <span className={`shrink-0 font-semibold ${active ? tt.text : "text-slate-700"}`}>
                     {t.price > 0 ? formatPrice(t.price) : "Gratuit"}
                   </span>
                 </button>
               );
             })}
           </div>
+          {selectedDesign && selectedTier && (
+            <div className="mt-3 overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 p-3">
+              <p className="mb-2 text-xs font-semibold text-slate-600">
+                Aperçu de votre billet — {selectedTier.name}
+              </p>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={selectedDesign.imageUrl}
+                alt={`Aperçu du billet ${selectedTier.name}`}
+                className="w-full rounded-lg border border-slate-200 bg-white object-cover shadow-sm"
+                style={{ aspectRatio: `${selectedDesign.widthMm} / ${selectedDesign.heightMm}` }}
+              />
+              <p className="mt-2 text-[11px] text-slate-500">
+                Votre QR code unique s&apos;affichera automatiquement sur ce billet dès la confirmation du paiement.
+              </p>
+            </div>
+          )}
         </div>
       )}
 

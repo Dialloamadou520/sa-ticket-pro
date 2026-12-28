@@ -6,7 +6,7 @@ import { TicketView, type TicketViewData } from "@/components/tickets/ticket-vie
 import { LinkButton } from "@/components/ui/button";
 import { getCurrentUser } from "@/lib/data/auth";
 import { getMyTickets } from "@/lib/data/tickets";
-import { getTicketDesigns } from "@/lib/data/ticket-designs";
+import { getTicketDesigns, getTierNamesById } from "@/lib/data/ticket-designs";
 import { pickDesign } from "@/lib/tickets/ticket-design";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { formatDate } from "@/lib/format";
@@ -40,20 +40,30 @@ export default async function ProfilPage({
 
   const user = await getCurrentUser();
   const tickets = await getMyTickets();
-  const designs = await getTicketDesigns(tickets.map((t) => t.event_id));
+  const [designs, tierNames] = await Promise.all([
+    getTicketDesigns(tickets.map((t) => t.event_id)),
+    getTierNamesById(tickets.map((t) => t.tier_id)),
+  ]);
 
-  const ticketData: TicketViewData[] = tickets.map((t) => ({
-    id: t.id,
-    eventTitle: t.event?.title ?? "Événement",
-    date: t.event ? formatDate(t.event.starts_at) : "",
-    location: t.event
-      ? `${t.event.location}${t.event.city ? `, ${t.event.city}` : ""}`
-      : "",
-    holderName: t.holder_name ?? user?.profile?.full_name ?? "",
-    ticketType: t.tier_name ?? TICKET_TYPE_LABELS[t.ticket_type],
-    qrToken: t.qr_token,
-    design: pickDesign(designs[t.event_id], t.tier_name ?? TICKET_TYPE_LABELS[t.ticket_type]),
-  }));
+  const ticketData: TicketViewData[] = tickets.map((t) => {
+    const label = t.tier_name ?? (t.tier_id ? tierNames[t.tier_id] : undefined) ?? TICKET_TYPE_LABELS[t.ticket_type];
+    const eventDesigns = designs[t.event_id];
+    const design =
+      pickDesign(eventDesigns, label) ??
+      (t.tier_id && tierNames[t.tier_id] ? pickDesign(eventDesigns, tierNames[t.tier_id]) : undefined);
+    return {
+      id: t.id,
+      eventTitle: t.event?.title ?? "Événement",
+      date: t.event ? formatDate(t.event.starts_at) : "",
+      location: t.event
+        ? `${t.event.location}${t.event.city ? `, ${t.event.city}` : ""}`
+        : "",
+      holderName: t.holder_name ?? user?.profile?.full_name ?? "",
+      ticketType: label,
+      qrToken: t.qr_token,
+      design,
+    };
+  });
 
   return (
     <Container className="py-10">

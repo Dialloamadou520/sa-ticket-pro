@@ -20,6 +20,7 @@ import { PurchaseForm } from "@/components/events/purchase-form";
 import { ProviderLogo } from "@/components/payments/provider-logo";
 import { getEventBySlug } from "@/lib/data/events";
 import { getServiceFeePercent } from "@/lib/data/settings";
+import { getTicketDesigns } from "@/lib/data/ticket-designs";
 import { formatDate, formatPrice, formatTime, isEventPast } from "@/lib/format";
 import { NO_INDEX, TICKET_TYPE_LABELS } from "@/lib/constants";
 
@@ -34,7 +35,11 @@ export default async function AchatPage({
   const event = await getEventBySlug(slug);
   if (!event) notFound();
 
-  const feePercent = await getServiceFeePercent();
+  const [feePercent, designsMap] = await Promise.all([
+    getServiceFeePercent(),
+    getTicketDesigns([event.id]),
+  ]);
+  const designs = designsMap[event.id];
   const past = isEventPast(event);
 
   return (
@@ -164,7 +169,7 @@ export default async function AchatPage({
                 </div>
 
                 <div className="mt-6">
-                  <PurchaseForm event={event} feePercent={feePercent} />
+                  <PurchaseForm event={event} feePercent={feePercent} designs={designs} />
                 </div>
               </div>
             )}

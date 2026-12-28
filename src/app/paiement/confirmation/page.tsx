@@ -3,7 +3,7 @@ import { CheckCircle2, Clock } from "lucide-react";
 import { Container } from "@/components/ui/container";
 import { LinkButton } from "@/components/ui/button";
 import { TicketView, type TicketViewData } from "@/components/tickets/ticket-view";
-import { getTicketDesigns } from "@/lib/data/ticket-designs";
+import { getTicketDesigns, getTierNamesById } from "@/lib/data/ticket-designs";
 import { pickDesign } from "@/lib/tickets/ticket-design";
 import { AutoRefresh } from "@/components/payments/auto-refresh";
 import { getEventBySlug } from "@/lib/data/events";
@@ -137,18 +137,28 @@ async function resolveTickets(sp: {
 
   const rows = (data as Ticket[]) ?? [];
   if (rows.length === 0) return "pending";
-  const designs = await getTicketDesigns(rows.map((t) => t.event_id));
+  const [designs, tierNames] = await Promise.all([
+    getTicketDesigns(rows.map((t) => t.event_id)),
+    getTierNamesById(rows.map((t) => t.tier_id)),
+  ]);
 
-  return rows.map((t) => ({
-    id: t.id,
-    eventTitle: t.event?.title ?? "Événement",
-    date: t.event ? formatDate(t.event.starts_at) : "",
-    location: t.event
-      ? `${t.event.location}${t.event.city ? `, ${t.event.city}` : ""}`
-      : "",
-    holderName: t.holder_name ?? "",
-    ticketType: t.tier_name ?? TICKET_TYPE_LABELS[t.ticket_type],
-    qrToken: t.qr_token,
-    design: pickDesign(designs[t.event_id], t.tier_name ?? TICKET_TYPE_LABELS[t.ticket_type]),
-  }));
+  return rows.map((t) => {
+    const label = t.tier_name ?? (t.tier_id ? tierNames[t.tier_id] : undefined) ?? TICKET_TYPE_LABELS[t.ticket_type];
+    const eventDesigns = designs[t.event_id];
+    const design =
+      pickDesign(eventDesigns, label) ??
+      (t.tier_id && tierNames[t.tier_id] ? pickDesign(eventDesigns, tierNames[t.tier_id]) : undefined);
+    return {
+      id: t.id,
+      eventTitle: t.event?.title ?? "Événement",
+      date: t.event ? formatDate(t.event.starts_at) : "",
+      location: t.event
+        ? `${t.event.location}${t.event.city ? `, ${t.event.city}` : ""}`
+        : "",
+      holderName: t.holder_name ?? "",
+      ticketType: label,
+      qrToken: t.qr_token,
+      design,
+    };
+  });
 }
