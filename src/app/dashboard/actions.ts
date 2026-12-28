@@ -1126,6 +1126,9 @@ export async function saveTicketDesign(
     };
   }
   revalidatePath(`/dashboard/evenements/${eventId}/billets-physiques`);
+  revalidatePath("/admin/equipe");
+  revalidatePath("/admin/tickets");
+  revalidatePath("/profil");
   return {};
 }
 
@@ -1138,4 +1141,7 @@ export async function deleteTicketDesign(eventId: string, category: string): Pro
     .eq("event_id", eventId)
     .eq("category", categoryKey(category));
   revalidatePath(`/dashboard/evenements/${eventId}/billets-physiques`);
+  revalidatePath("/admin/equipe");
+  revalidatePath("/admin/tickets");
+  revalidatePath("/profil");
 }

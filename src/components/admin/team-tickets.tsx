@@ -60,12 +60,22 @@ export function AdminTeamTickets({ events, tickets, designs, ready }: Props) {
   );
   const formRef = useRef<HTMLFormElement>(null);
   const [selectedEventId, setSelectedEventId] = useState<string>(events[0]?.id ?? "");
+  const [selectedTierId, setSelectedTierId] = useState<string>(events[0]?.tiers[0]?.id ?? "");
   const [filterEventId, setFilterEventId] = useState<string>("all");
   const [openId, setOpenId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [, startTransition] = useTransition();
 
   const selectedEvent = events.find((e) => e.id === selectedEventId) ?? events[0];
+  const eventDesigns = selectedEvent ? designs[selectedEvent.id] : undefined;
+  const tierPreviews = (selectedEvent?.tiers ?? [])
+    .map((tier) => ({
+      tier,
+      design: pickDesign(eventDesigns, tier.name),
+    }))
+    .filter((item): item is { tier: { id: string; name: string }; design: NonNullable<typeof item.design> } =>
+      Boolean(item.design)
+    );
 
   useEffect(() => {
     if (state.tickets?.length) {
@@ -153,7 +163,12 @@ export function AdminTeamTickets({ events, tickets, designs, ready }: Props) {
                   name="event_id"
                   required
                   value={selectedEvent?.id ?? ""}
-                  onChange={(e) => setSelectedEventId(e.target.value)}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setSelectedEventId(nextId);
+                    const nextEv = events.find((ev) => ev.id === nextId);
+                    setSelectedTierId(nextEv?.tiers[0]?.id ?? "");
+                  }}
                   className="text-base sm:text-sm"
                 >
                   {events.map((e) => (
@@ -166,17 +181,20 @@ export function AdminTeamTickets({ events, tickets, designs, ready }: Props) {
               <div>
                 <Label htmlFor="team-tier">Catégorie de ticket</Label>
                 <Select
-                  key={selectedEvent?.id ?? "none"}
                   id="team-tier"
                   name="tier_id"
-                  defaultValue={selectedEvent?.tiers[0]?.id ?? ""}
+                  value={selectedTierId}
+                  onChange={(e) => setSelectedTierId(e.target.value)}
                   className="text-base sm:text-sm"
                 >
-                  {(selectedEvent?.tiers ?? []).map((tier) => (
-                    <option key={tier.id} value={tier.id}>
-                      {tier.name}
-                    </option>
-                  ))}
+                  {(selectedEvent?.tiers ?? []).map((tier) => {
+                    const hasDesign = Boolean(pickDesign(eventDesigns, tier.name));
+                    return (
+                      <option key={tier.id} value={tier.id}>
+                        {tier.name}{hasDesign ? " (visuel billet intégré)" : ""}
+                      </option>
+                    );
+                  })}
                   <option value="">Équipe (accès générique)</option>
                 </Select>
               </div>
@@ -236,6 +254,46 @@ export function AdminTeamTickets({ events, tickets, designs, ready }: Props) {
                 />
               </div>
             </div>
+
+            {tierPreviews.length > 0 && (
+              <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                <p className="text-xs font-medium text-slate-600">
+                  Billets physiques intégrés pour cet événement (appliqués automatiquement aux tickets équipe) :
+                </p>
+                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {tierPreviews.map(({ tier, design }) => {
+                    const active = selectedTierId === tier.id;
+                    return (
+                      <button
+                        key={tier.id}
+                        type="button"
+                        onClick={() => setSelectedTierId(tier.id)}
+                        className={`overflow-hidden rounded-lg border bg-white text-left transition ${
+                          active
+                            ? "border-brand-600 ring-2 ring-brand-500/30"
+                            : "border-slate-200 hover:border-slate-300"
+                        }`}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={design.imageUrl}
+                          alt={`Billet ${tier.name}`}
+                          className="aspect-[179/56] w-full object-cover"
+                        />
+                        <div className="flex items-center justify-between px-2.5 py-1.5 text-xs">
+                          <span className="truncate font-semibold text-slate-800">{tier.name}</span>
+                          {active && (
+                            <span className="shrink-0 rounded-full bg-brand-100 px-2 py-0.5 text-[10px] font-semibold text-brand-700">
+                              Sélectionné
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <Button type="submit" disabled={pending || !ready} className="w-full justify-center sm:w-auto">
               {pending ? (

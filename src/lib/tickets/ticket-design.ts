@@ -28,5 +28,9 @@ export function pickDesign(
   designs: TicketDesignMap | undefined,
   category: string
 ): SavedTicketDesign | undefined {
-  return designs?.[categoryKey(category)];
+  if (!designs) return undefined;
+  const exact = designs[categoryKey(category)];
+  if (exact) return exact;
+  const base = category.split("·")[0]?.trim();
+  return base ? designs[categoryKey(base)] : undefined;
 }
