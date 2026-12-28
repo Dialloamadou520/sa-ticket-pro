@@ -40,11 +40,14 @@ export async function getMyEvents(): Promise<Event[]> {
 
   const { data } = await supabase
     .from("events")
-    .select("*, category:categories(*)")
+    .select("*, category:categories(*), tiers:ticket_tiers(*)")
     .eq("organizer_id", organizer.id)
     .order("created_at", { ascending: false });
 
-  return (data as Event[]) ?? [];
+  return ((data as Event[]) ?? []).map((e) => ({
+    ...e,
+    tiers: e.tiers ? [...e.tiers].sort((a, b) => a.position - b.position) : [],
+  }));
 }
 
 /**
