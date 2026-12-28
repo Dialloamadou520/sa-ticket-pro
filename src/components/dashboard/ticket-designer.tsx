@@ -11,7 +11,11 @@ import { categoryKey, type SavedTicketDesign } from "@/lib/tickets/ticket-design
 import {
   CUSTOM_MAX_H_MM,
   CUSTOM_MAX_W_MM,
+  DEFAULT_CUSTOM_H_MM,
+  DEFAULT_CUSTOM_W_MM,
+  DEFAULT_STUB_W_MM,
   customTicketGrid,
+  hasLeftStubSpace,
   verifyUrl,
   type CustomTicketDesign,
 } from "@/lib/tickets/print-sheet";
@@ -213,7 +217,9 @@ export function TicketDesigner({
     loadTicketDesign(eventId, category)
   );
   const [saving, setSaving] = useState(false);
-  const [ratio, setRatio] = useState(() => (design ? design.heightMm / design.widthMm : 70 / 180));
+  const [ratio, setRatio] = useState(() =>
+    design ? design.heightMm / design.widthMm : DEFAULT_CUSTOM_H_MM / DEFAULT_CUSTOM_W_MM
+  );
   const [lockRatio, setLockRatio] = useState(true);
   const [scale, setScale] = useState(1);
   const [sampleQr, setSampleQr] = useState("");
@@ -266,7 +272,7 @@ export function TicketDesigner({
     }
     try {
       const { data, ratio: r } = await normalizeImage(file);
-      const size = fitSize(design?.widthMm ?? 180, 0, r);
+      const size = fitSize(design?.widthMm ?? DEFAULT_CUSTOM_W_MM, 0, r);
       setRatio(r);
       setLockRatio(true);
       setDesign({
@@ -275,6 +281,7 @@ export function TicketDesigner({
         ...size,
         qr: design?.qr ?? { x: 0.74, y: 0.15, size: 0.2 },
         number: design?.number ?? { show: true, x: 0.84, y: 0.88, sizePt: 10, light: false },
+        stub: design?.stub ?? true,
       });
     } catch {
       toast.error("Impossible de lire cette image.");
@@ -455,24 +462,51 @@ export function TicketDesigner({
                   onCommit={(h) => setSize(design.widthMm, h, "height")}
                 />
               </div>
-              <label className="inline-flex items-center gap-2 text-sm text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={lockRatio}
-                  onChange={(e) => {
-                    setLockRatio(e.target.checked);
-                    if (e.target.checked) {
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <label className="inline-flex items-center gap-2 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={lockRatio}
+                    onChange={(e) => {
+                      setLockRatio(e.target.checked);
+                      if (e.target.checked) {
+                        setDesign((d) => {
+                          if (!d) return d;
+                          const next = { ...d, ...fitSize(d.widthMm, 0, ratio) };
+                          return { ...next, qr: placeQr(next, d.qr.x, d.qr.y, Math.min(d.qr.size, maxQrFraction(next))) };
+                        });
+                      }
+                    }}
+                    className="h-4 w-4 accent-brand-600"
+                  />
+                  Garder les proportions de l&apos;image
+                </label>
+                <label className="inline-flex items-center gap-2 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={design.stub !== false}
+                    onChange={(e) => update({ stub: e.target.checked })}
+                    className="h-4 w-4 accent-brand-600"
+                  />
+                  Souche de carnet à gauche ({DEFAULT_STUB_W_MM} mm)
+                </label>
+                {(design.widthMm !== DEFAULT_CUSTOM_W_MM || design.heightMm !== DEFAULT_CUSTOM_H_MM) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLockRatio(false);
                       setDesign((d) => {
                         if (!d) return d;
-                        const next = { ...d, ...fitSize(d.widthMm, 0, ratio) };
+                        const next = { ...d, widthMm: DEFAULT_CUSTOM_W_MM, heightMm: DEFAULT_CUSTOM_H_MM, stub: true };
                         return { ...next, qr: placeQr(next, d.qr.x, d.qr.y, Math.min(d.qr.size, maxQrFraction(next))) };
                       });
-                    }
-                  }}
-                  className="h-4 w-4 accent-brand-600"
-                />
-                Garder les proportions de l&apos;image
-              </label>
+                    }}
+                    className="text-xs font-medium text-brand-700 underline underline-offset-2 hover:text-brand-800"
+                  >
+                    Calage par défaut ({DEFAULT_CUSTOM_W_MM} × {DEFAULT_CUSTOM_H_MM} mm · 5/A4)
+                  </button>
+                )}
+              </div>
               {stretched && (
                 <p className="text-xs text-amber-600">
                   L&apos;image est étirée pour remplir {design.widthMm} × {design.heightMm} mm.
@@ -485,22 +519,40 @@ export function TicketDesigner({
                     style={{ aspectRatio: `${A4_W_MM} / ${A4_H_MM}` }}
                     aria-hidden
                   >
-                    {Array.from({ length: perPage }, (_, i) => (
-                      <div
-                        key={i}
-                        className="absolute border border-white bg-brand-500/70"
-                        style={{
-                          left: `${((grid.offsetX + (i % grid.cols) * grid.pitchX) / A4_W_MM) * 100}%`,
-                          top: `${((grid.offsetY + Math.floor(i / grid.cols) * grid.pitchY) / A4_H_MM) * 100}%`,
-                          width: `${(design.widthMm / A4_W_MM) * 100}%`,
-                          height: `${(design.heightMm / A4_H_MM) * 100}%`,
-                        }}
-                      />
-                    ))}
+                    {Array.from({ length: perPage }, (_, i) => {
+                      const bx = grid.offsetX + (i % grid.cols) * grid.pitchX;
+                      const by = grid.offsetY + Math.floor(i / grid.cols) * grid.pitchY;
+                      const showStub = design.stub !== false && hasLeftStubSpace(grid);
+                      return (
+                        <div key={i}>
+                          {showStub && (
+                            <div
+                              className="absolute border-r border-dashed border-slate-500 bg-slate-200/90"
+                              style={{
+                                left: `${((bx - DEFAULT_STUB_W_MM) / A4_W_MM) * 100}%`,
+                                top: `${(by / A4_H_MM) * 100}%`,
+                                width: `${(DEFAULT_STUB_W_MM / A4_W_MM) * 100}%`,
+                                height: `${(design.heightMm / A4_H_MM) * 100}%`,
+                              }}
+                            />
+                          )}
+                          <div
+                            className="absolute border border-white bg-brand-500/70"
+                            style={{
+                              left: `${(bx / A4_W_MM) * 100}%`,
+                              top: `${(by / A4_H_MM) * 100}%`,
+                              width: `${(design.widthMm / A4_W_MM) * 100}%`,
+                              height: `${(design.heightMm / A4_H_MM) * 100}%`,
+                            }}
+                          />
+                        </div>
+                      );
+                    })}
                   </div>
                   <p className="text-sm text-slate-700">
                     <span className="font-semibold">
                       {perPage} billet{perPage > 1 ? "s" : ""} par page A4 portrait
+                      {design.stub !== false && hasLeftStubSpace(grid) ? " + souches à gauche" : ""}
                     </span>
                     <br />
                     <span className="text-xs text-slate-500">

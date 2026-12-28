@@ -220,6 +220,8 @@ export interface CustomTicketDesign {
   qr: { x: number; y: number; size: number };
   /** Centre du numéro (fraction du billet), taille en points. */
   number: { show: boolean; x: number; y: number; sizePt: number; light: boolean };
+  /** Souche de carnet (22 mm) imprimée à gauche de chaque billet si la marge gauche le permet (true par défaut). */
+  stub?: boolean;
 }
 
 const CUSTOM_MARGIN = 5;
@@ -227,8 +229,111 @@ const CUSTOM_MARGIN = 5;
 export const CUSTOM_MAX_W_MM = A4_W - 2 * CUSTOM_MARGIN;
 export const CUSTOM_MAX_H_MM = A4_H - 2 * CUSTOM_MARGIN;
 
+/** Calage par défaut : 5 billets 179 × 56 mm + souche 22 mm à gauche par page A4 portrait. */
+export const DEFAULT_CUSTOM_W_MM = 179;
+export const DEFAULT_CUSTOM_H_MM = 56;
+export const DEFAULT_STUB_W_MM = 22;
+export const CUSTOM_STUB_MIN_LEFT_MM = DEFAULT_STUB_W_MM + 2;
+
 /** Espace visé entre deux billets, pour faciliter la découpe. */
-const CUSTOM_GAP = 3;
+const CUSTOM_GAP = 2;
+
+/** Indique si la grille A4 laisse assez d'espace à gauche pour la souche de carnet (22 mm). */
+export function hasLeftStubSpace(grid: { cols: number; offsetX: number }): boolean {
+  return grid.cols === 1 && grid.offsetX >= CUSTOM_STUB_MIN_LEFT_MM;
+}
+
+/** Souche de carnet verticale (22 mm) collée à gauche du billet avec zone d'agrafage et perforation. */
+function drawLeftStub(
+  doc: jsPDF,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  ticket: PrintSheetTicket,
+  event?: PrintSheetEvent
+) {
+  const [r, g, b] = event?.color ?? [5, 150, 105];
+  const bindW = 5.4;
+
+  // Fond blanc zone d'agrafage + légère teinte sur le corps de la souche
+  doc.setFillColor(255, 255, 255);
+  doc.rect(x, y, bindW, h, "F");
+  doc.setFillColor(
+    Math.round(255 - (255 - r) * 0.08),
+    Math.round(255 - (255 - g) * 0.08),
+    Math.round(255 - (255 - b) * 0.08)
+  );
+  doc.rect(x + bindW, y, w - bindW, h, "F");
+
+  // Repère discret de la zone d'agrafage
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.2);
+  doc.setLineDashPattern([0.8, 1.2], 0);
+  doc.line(x + bindW, y + 1.5, x + bindW, y + h - 1.5);
+  doc.setLineDashPattern([], 0);
+
+  // Bandeau catégorie + prix aux couleurs du billet
+  const barX = x + bindW + 1;
+  const barW = 4.2;
+  doc.setFillColor(r, g, b);
+  doc.roundedRect(barX, y + 1.5, barW, h - 3, 0.8, 0.8, "F");
+  const barLabel = event
+    ? `SOUCHE · ${event.category.toUpperCase()} · ${event.price}`
+    : "SOUCHE DE CARNET";
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(6.2);
+  doc.setTextColor(255, 255, 255);
+  doc.text(fitText(doc, barLabel, h - 5), barX + barW - 1.1, y + h / 2, {
+    angle: 90,
+    align: "center",
+  });
+
+  // Infos événement (bas-gauche -> milieu) + numéro réel du billet (haut)
+  const infoX = barX + barW + 3.8;
+  const numText = `N° ${ticketNumber(ticket.number)}`;
+  doc.setFont("courier", "bold");
+  doc.setFontSize(7.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text(numText, infoX, y + 2.5, { angle: 90, align: "right" });
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(5.8);
+  doc.setTextColor(r, g, b);
+  doc.text("kaypass.com", infoX + 3.6, y + 2.5, { angle: 90, align: "right" });
+
+  const maxTitleW = Math.max(14, h - 22);
+  if (event) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(6.8);
+    doc.setTextColor(15, 23, 42);
+    doc.text(fitText(doc, event.title.toUpperCase(), maxTitleW), infoX, y + h - 2.2, {
+      angle: 90,
+      align: "left",
+    });
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(5.5);
+    doc.setTextColor(71, 85, 105);
+    const meta = [event.date, event.location].filter(Boolean).join(" · ");
+    if (meta) {
+      doc.text(fitText(doc, meta, maxTitleW), infoX + 3.6, y + h - 2.2, {
+        angle: 90,
+        align: "left",
+      });
+    }
+  }
+
+  // Contour léger de la souche + perforation verticale entre souche et billet
+  doc.setDrawColor(186, 194, 204);
+  doc.setLineWidth(0.2);
+  doc.rect(x, y, w, h);
+
+  doc.setDrawColor(71, 85, 105);
+  doc.setLineWidth(0.35);
+  doc.setLineDashPattern([1.2, 1.2], 0);
+  doc.line(x + w, y, x + w, y + h);
+  doc.setLineDashPattern([], 0);
+}
 
 /**
  * Disposition des billets sur une page A4 portrait, calés sur la marge droite.
@@ -254,12 +359,14 @@ export function customTicketGrid(widthMm: number, heightMm: number) {
 
 /**
  * PDF des billets d'un lot sur le design de l'organisateur : l'image est
- * répétée (intégrée une seule fois) et chaque billet reçoit son QR et son numéro.
+ * répétée (intégrée une seule fois) et chaque billet reçoit son QR, son numéro
+ * et sa souche de carnet à gauche (22 mm par défaut si l'espace le permet).
  */
 export async function buildCustomDesignSheet(
   design: CustomTicketDesign,
   tickets: PrintSheetTicket[],
-  onProgress?: (done: number) => void
+  onProgress?: (done: number) => void,
+  event?: PrintSheetEvent
 ): Promise<jsPDF> {
   const w = design.widthMm;
   const h = design.heightMm;
@@ -267,6 +374,7 @@ export async function buildCustomDesignSheet(
   if (grid.cols < 1 || grid.rows < 1) {
     throw new Error(`Billet trop grand pour une A4 portrait (max ${CUSTOM_MAX_W_MM} × ${CUSTOM_MAX_H_MM} mm).`);
   }
+  const drawStub = design.stub !== false && hasLeftStubSpace(grid);
   const doc = new jsPDF({ unit: "mm", orientation: "portrait", format: "a4" });
   const perPage = grid.cols * grid.rows;
   const qrSize = design.qr.size * w;
@@ -277,6 +385,10 @@ export async function buildCustomDesignSheet(
     const slot = i % perPage;
     const x = grid.offsetX + (slot % grid.cols) * grid.pitchX;
     const y = grid.offsetY + Math.floor(slot / grid.cols) * grid.pitchY;
+
+    if (drawStub) {
+      drawLeftStub(doc, x - DEFAULT_STUB_W_MM, y, DEFAULT_STUB_W_MM, h, tickets[i], event);
+    }
 
     doc.addImage(design.image, "JPEG", x, y, w, h, "ticket-design", "FAST");
     cropMarks(doc, x, y, w, h);
