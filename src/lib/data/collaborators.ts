@@ -42,8 +42,11 @@ export async function getCollaboratorEvents(): Promise<Event[]> {
   const admin = createAdminClient();
   const { data } = await admin
     .from("events")
-    .select("*, category:categories(*)")
+    .select("*, category:categories(*), tiers:ticket_tiers(*)")
     .in("id", ids)
     .order("created_at", { ascending: false });
-  return (data as Event[]) ?? [];
+  return ((data as Event[]) ?? []).map((e) => ({
+    ...e,
+    tiers: e.tiers ? [...e.tiers].sort((a, b) => a.position - b.position) : [],
+  }));
 }

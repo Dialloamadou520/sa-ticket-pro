@@ -12,6 +12,7 @@ import { DEFAULT_EVENT_DURATION_HOURS } from "@/lib/format";
 import type { Category, Event } from "@/lib/types";
 
 interface TierRow {
+  id?: string;
   name: string;
   price: string;
   capacity: string;
@@ -55,11 +56,14 @@ export function EventForm({ action, categories, event, submitLabel }: Props) {
   }
   const [tiers, setTiers] = useState<TierRow[]>(
     event?.tiers && event.tiers.length > 0
-      ? event.tiers.map((t) => ({
-          name: t.name,
-          price: String(t.price),
-          capacity: t.capacity ? String(t.capacity) : "",
-        }))
+      ? [...event.tiers]
+          .sort((a, b) => a.position - b.position)
+          .map((t) => ({
+            id: t.id,
+            name: t.name,
+            price: String(t.price),
+            capacity: t.capacity != null ? String(t.capacity) : "",
+          }))
       : [
           {
             name: "",
@@ -85,6 +89,7 @@ export function EventForm({ action, categories, event, submitLabel }: Props) {
     tiers
       .filter((t) => t.name.trim())
       .map((t) => ({
+        ...(t.id ? { id: t.id } : {}),
         name: t.name.trim(),
         price: t.price.trim() === "" ? "" : Number(t.price),
         capacity: t.capacity.trim() === "" ? "" : Number(t.capacity),

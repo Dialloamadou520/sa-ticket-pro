@@ -15,6 +15,7 @@ import type { PayoutOperator, TicketTier, TicketType } from "@/lib/types";
 import { categoryKey, type SavedTicketDesign } from "@/lib/tickets/ticket-design";
 
 interface TierInput {
+  id?: string;
   name: string;
   price: number;
   capacity: number;
@@ -25,12 +26,14 @@ function parseTiers(formData: FormData): TierInput[] {
   if (!raw) return [];
   try {
     const arr = JSON.parse(raw) as Array<{
+      id?: string;
       name?: string;
       price?: number | string;
       capacity?: number | string;
     }>;
     return arr
       .map((t) => ({
+        ...(typeof t.id === "string" && t.id.trim() ? { id: t.id.trim() } : {}),
         name: String(t.name ?? "").trim(),
         price:
           t.price === "" || t.price === undefined || t.price === null
@@ -66,11 +69,12 @@ function validateTiers(tiers: TierInput[]): string | null {
 }
 
 /**
- * Remplace les catégories de tickets d'un événement (delete + insert) via le
- * client service-role (l'appelant a déjà été authentifié comme propriétaire).
- * Les frais réglés par l'admin (taux, payeur) suivent la catégorie de même nom
- * (dans l'ordre, si plusieurs catégories portent le même nom).
- * Retourne un message d'erreur si les catégories n'ont pas pu être lues.
+ * Synchronise les catégories de tickets d'un événement via le client
+ * service-role (l'appelant a déjà été authentifié comme gestionnaire).
+ * Met à jour en place les catégories existantes (même nom) afin de préserver
+ * leur identifiant (`tier_id`), leur compteur `sold` et les réglages de frais
+ * admin (`fee_percent`, `fee_payer`). Insère les nouvelles et supprime
+ * uniquement celles retirées.
  */
 async function syncTiers(
   eventId: string,
@@ -79,30 +83,98 @@ async function syncTiers(
   const admin = createAdminClient();
   const { data: previous, error } = await admin
     .from("ticket_tiers")
-    .select("name, fee_percent, fee_payer, position")
+    .select("id, name, price, capacity, position")
     .eq("event_id", eventId)
     .order("position");
   if (error) return error.message;
-  type Fees = { fee_percent: number | null; fee_payer: string | null };
-  const feesByName = new Map<string, Fees[]>();
-  for (const t of previous ?? []) {
+
+  type ExistingTier = {
+    id: string;
+    name: string;
+    price: number;
+    capacity: number;
+    position: number;
+  };
+  const existingById = new Map<string, ExistingTier>();
+  const existingByName = new Map<string, ExistingTier[]>();
+  for (const t of (previous as ExistingTier[] | null) ?? []) {
+    existingById.set(t.id, t);
     const key = String(t.name).trim().toLowerCase();
-    const list = feesByName.get(key) ?? [];
-    list.push({ fee_percent: t.fee_percent ?? null, fee_payer: t.fee_payer ?? null });
-    feesByName.set(key, list);
+    const list = existingByName.get(key) ?? [];
+    list.push(t);
+    existingByName.set(key, list);
   }
-  await admin.from("ticket_tiers").delete().eq("event_id", eventId);
-  if (tiers.length === 0) return null;
-  await admin.from("ticket_tiers").insert(
-    tiers.map((t, i) => ({
-      event_id: eventId,
-      name: t.name,
-      price: t.price,
-      capacity: t.capacity,
-      position: i,
-      ...(feesByName.get(t.name.toLowerCase())?.shift() ?? {}),
-    }))
-  );
+
+  const keptIds = new Set<string>();
+  const toInsert: {
+    event_id: string;
+    name: string;
+    price: number;
+    capacity: number;
+    position: number;
+  }[] = [];
+
+  for (let i = 0; i < tiers.length; i++) {
+    const t = tiers[i];
+    let existing: ExistingTier | undefined;
+    if (t.id && existingById.has(t.id) && !keptIds.has(t.id)) {
+      existing = existingById.get(t.id);
+    } else {
+      const candidates = existingByName.get(t.name.toLowerCase());
+      while (candidates && candidates.length > 0) {
+        const candidate = candidates.shift()!;
+        if (!keptIds.has(candidate.id)) {
+          existing = candidate;
+          break;
+        }
+      }
+    }
+    if (existing) {
+      keptIds.add(existing.id);
+      if (
+        existing.name !== t.name ||
+        existing.price !== t.price ||
+        existing.capacity !== t.capacity ||
+        existing.position !== i
+      ) {
+        const { error: updateErr } = await admin
+          .from("ticket_tiers")
+          .update({
+            name: t.name,
+            price: t.price,
+            capacity: t.capacity,
+            position: i,
+          })
+          .eq("id", existing.id);
+        if (updateErr) return updateErr.message;
+      }
+    } else {
+      toInsert.push({
+        event_id: eventId,
+        name: t.name,
+        price: t.price,
+        capacity: t.capacity,
+        position: i,
+      });
+    }
+  }
+
+  const removedIds = ((previous as ExistingTier[] | null) ?? [])
+    .map((t) => t.id)
+    .filter((id) => !keptIds.has(id));
+  if (removedIds.length > 0) {
+    const { error: delErr } = await admin
+      .from("ticket_tiers")
+      .delete()
+      .in("id", removedIds);
+    if (delErr) return delErr.message;
+  }
+
+  if (toInsert.length > 0) {
+    const { error: insErr } = await admin.from("ticket_tiers").insert(toInsert);
+    if (insErr) return insErr.message;
+  }
+
   return null;
 }
 
@@ -291,7 +363,10 @@ export async function updateEvent(
   const tierError = await syncTiers(id, tiers);
   if (tierError) return { error: tierError };
 
+  revalidatePath("/dashboard");
   revalidatePath("/dashboard/evenements");
+  revalidatePath(`/dashboard/evenements/${id}/modifier`);
+  revalidatePath("/evenements");
   return { success: true };
 }
 
