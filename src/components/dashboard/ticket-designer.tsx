@@ -273,16 +273,37 @@ export function TicketDesigner({
     try {
       const { data, ratio: r } = await normalizeImage(file);
       const size = fitSize(design?.widthMm ?? DEFAULT_CUSTOM_W_MM, 0, r);
-      setRatio(r);
-      setLockRatio(true);
-      setDesign({
+      const nextDesign: CustomTicketDesign = {
         image: data,
         imageUrl: undefined,
         ...size,
         qr: design?.qr ?? { x: 0.74, y: 0.15, size: 0.2 },
         number: design?.number ?? { show: true, x: 0.84, y: 0.88, sizePt: 10, light: false },
         stub: design?.stub ?? true,
-      });
+      };
+      setRatio(r);
+      setLockRatio(true);
+      setDesign(nextDesign);
+
+      // Enregistre immédiatement le visuel pour qu'il s'affiche aussi sur les billets numériques et équipe Kaypass
+      setSaving(true);
+      try {
+        const res = await persistDesign(eventId, category, nextDesign);
+        if (res.imageUrl) {
+          setDesign((prev) => (prev ? { ...prev, imageUrl: res.imageUrl } : prev));
+        }
+        if (res.error) {
+          toast.error(res.error);
+        } else {
+          toast.success(
+            `Visuel enregistré pour « ${category} » (visible aussi sur les billets numériques et équipe Kaypass).`
+          );
+        }
+      } catch {
+        toast.error("Visuel chargé en local, mais non synchronisé avec le serveur.");
+      } finally {
+        setSaving(false);
+      }
     } catch {
       toast.error("Impossible de lire cette image.");
     }
