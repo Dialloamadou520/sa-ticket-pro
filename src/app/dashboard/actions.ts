@@ -1125,10 +1125,7 @@ export async function saveTicketDesign(
         : error.message,
     };
   }
-  revalidatePath(`/dashboard/evenements/${eventId}/billets-physiques`);
-  revalidatePath("/admin/equipe");
-  revalidatePath("/admin/tickets");
-  revalidatePath("/profil");
+  await revalidateTicketDesignPaths(eventId);
   return {};
 }
 
@@ -1140,8 +1137,24 @@ export async function deleteTicketDesign(eventId: string, category: string): Pro
     .delete()
     .eq("event_id", eventId)
     .eq("category", categoryKey(category));
+  await revalidateTicketDesignPaths(eventId);
+}
+
+async function revalidateTicketDesignPaths(eventId: string): Promise<void> {
   revalidatePath(`/dashboard/evenements/${eventId}/billets-physiques`);
+  revalidatePath("/dashboard/tickets");
   revalidatePath("/admin/equipe");
   revalidatePath("/admin/tickets");
   revalidatePath("/profil");
+  revalidatePath("/paiement/confirmation");
+  const { data: ev } = await createAdminClient()
+    .from("events")
+    .select("slug")
+    .eq("id", eventId)
+    .maybeSingle();
+  const slug = (ev as { slug?: string } | null)?.slug;
+  if (slug) {
+    revalidatePath(`/evenements/${slug}`);
+    revalidatePath(`/evenements/${slug}/achat`);
+  }
 }

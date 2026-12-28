@@ -4,7 +4,7 @@ import {
   type TicketViewData,
 } from "@/components/tickets/ticket-view";
 import { formatDate } from "@/lib/format";
-import { getTicketDesigns } from "@/lib/data/ticket-designs";
+import { getTicketDesigns, getTierNamesById } from "@/lib/data/ticket-designs";
 import { pickDesign } from "@/lib/tickets/ticket-design";
 import { TICKET_TYPE_LABELS } from "@/lib/constants";
 import type { Ticket, TicketStatus } from "@/lib/types";
@@ -26,7 +26,10 @@ export async function TicketRecoveryResults({
   tickets: (Ticket & { phone?: string | null })[];
 }) {
   if (!query) return null;
-  const designs = await getTicketDesigns(tickets.map((t) => t.event_id));
+  const [designs, tierNames] = await Promise.all([
+    getTicketDesigns(tickets.map((t) => t.event_id)),
+    getTierNamesById(tickets.map((t) => t.tier_id)),
+  ]);
   return (
     <>
       <p className="text-sm text-slate-500">
@@ -40,6 +43,11 @@ export async function TicketRecoveryResults({
       <div className="space-y-5">
         {tickets.map((t) => {
           const badge = STATUS_BADGE[t.status];
+          const label = t.tier_name ?? (t.tier_id ? tierNames[t.tier_id] : undefined) ?? TICKET_TYPE_LABELS[t.ticket_type];
+          const eventDesigns = designs[t.event_id];
+          const design =
+            pickDesign(eventDesigns, label) ??
+            (t.tier_id && tierNames[t.tier_id] ? pickDesign(eventDesigns, tierNames[t.tier_id]) : undefined);
           const data: TicketViewData = {
             id: t.id,
             eventTitle: t.event?.title ?? "Événement",
@@ -48,12 +56,9 @@ export async function TicketRecoveryResults({
               ? `${t.event.location}${t.event.city ? `, ${t.event.city}` : ""}`
               : "",
             holderName: t.holder_name ?? "",
-            ticketType: t.tier_name ?? TICKET_TYPE_LABELS[t.ticket_type],
+            ticketType: label,
             qrToken: t.qr_token,
-            design: pickDesign(
-              designs[t.event_id],
-              t.tier_name ?? TICKET_TYPE_LABELS[t.ticket_type]
-            ),
+            design,
           };
           return (
             <div key={t.id}>

@@ -1,6 +1,10 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
-import type { SavedTicketDesign, TicketDesignMap } from "@/lib/tickets/ticket-design";
+import {
+  categoryKey,
+  type SavedTicketDesign,
+  type TicketDesignMap,
+} from "@/lib/tickets/ticket-design";
 
 interface DesignRow {
   event_id: string;
@@ -30,13 +34,37 @@ export async function getTicketDesigns(
     if (error || !data) return {};
     const out: Record<string, TicketDesignMap> = {};
     for (const r of data as DesignRow[]) {
-      (out[r.event_id] ??= {})[r.category] = {
+      const key = categoryKey(r.category);
+      if (!key) continue;
+      (out[r.event_id] ??= {})[key] = {
         imageUrl: r.image_url,
         widthMm: Number(r.width_mm),
         heightMm: Number(r.height_mm),
         qr: r.qr,
         number: r.number,
       };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Noms actuels des catégories par ID (repli si un ticket ancien ou renommé ne matche pas par `tier_name`). */
+export async function getTierNamesById(
+  tierIds: (string | null | undefined)[]
+): Promise<Record<string, string>> {
+  const ids = [...new Set(tierIds.filter((id): id is string => Boolean(id)))];
+  if (!isSupabaseConfigured || ids.length === 0) return {};
+  try {
+    const { data, error } = await createAdminClient()
+      .from("ticket_tiers")
+      .select("id, name")
+      .in("id", ids);
+    if (error || !data) return {};
+    const out: Record<string, string> = {};
+    for (const row of data as { id: string; name: string }[]) {
+      out[row.id] = row.name;
     }
     return out;
   } catch {

@@ -16,6 +16,8 @@ import { Container } from "@/components/ui/container";
 import { Badge } from "@/components/ui/badge";
 import { LinkButton } from "@/components/ui/button";
 import { getEventBySlug } from "@/lib/data/events";
+import { getTicketDesigns } from "@/lib/data/ticket-designs";
+import { pickDesign } from "@/lib/tickets/ticket-design";
 import {
   displayFillPercent,
   formatDate,
@@ -74,6 +76,8 @@ export default async function EventDetailPage({
   const { slug } = await params;
   const event = await getEventBySlug(slug);
   if (!event) notFound();
+  const designsMap = await getTicketDesigns([event.id]);
+  const eventDesigns = designsMap[event.id];
 
   // Le nombre de tickets vendus/restants reste réservé à l'organisateur et à
   // l'admin : côté acheteur on n'expose que l'état « complet ».
@@ -281,22 +285,36 @@ export default async function EventDetailPage({
                 <ul className="mt-4 space-y-2">
                   {event.tiers.map((t) => {
                     const tt = getTierTheme(t.name);
+                    const design = pickDesign(eventDesigns, t.name);
                     return (
                       <li
                         key={t.id}
-                        className="flex items-center justify-between gap-3 overflow-hidden rounded-2xl border border-slate-100 bg-slate-50 py-2.5 pl-0 pr-3"
+                        className="overflow-hidden rounded-2xl border border-slate-100 bg-slate-50"
                       >
-                        <span className="flex min-w-0 items-center gap-3">
-                          <span
-                            className={`h-9 w-1.5 shrink-0 rounded-r-full bg-gradient-to-b ${tt.gradient}`}
-                          />
-                          <span className="truncate font-semibold capitalize text-slate-800">
-                            {t.name}
+                        <div className="flex items-center justify-between gap-3 py-2.5 pl-0 pr-3">
+                          <span className="flex min-w-0 items-center gap-3">
+                            <span
+                              className={`h-9 w-1.5 shrink-0 rounded-r-full bg-gradient-to-b ${tt.gradient}`}
+                            />
+                            <span className="truncate font-semibold capitalize text-slate-800">
+                              {t.name}
+                            </span>
                           </span>
-                        </span>
-                        <span className={`shrink-0 font-bold ${tt.text}`}>
-                          {t.price > 0 ? formatPrice(t.price) : "Gratuit"}
-                        </span>
+                          <span className={`shrink-0 font-bold ${tt.text}`}>
+                            {t.price > 0 ? formatPrice(t.price) : "Gratuit"}
+                          </span>
+                        </div>
+                        {design && (
+                          <div className="border-t border-slate-200/70 bg-white p-2">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={design.imageUrl}
+                              alt={`Visuel billet ${t.name}`}
+                              className="w-full rounded-lg border border-slate-200 object-cover"
+                              style={{ aspectRatio: `${design.widthMm} / ${design.heightMm}` }}
+                            />
+                          </div>
+                        )}
                       </li>
                     );
                   })}
