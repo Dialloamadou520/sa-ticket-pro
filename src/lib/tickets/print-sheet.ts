@@ -274,6 +274,8 @@ function drawLeftStub(
   doc.setLineDashPattern([], 0);
 
   // Bandeau catégorie + prix aux couleurs du billet
+  // Note jsPDF : avec `angle: 90`, `align: "center"|"right"` décale X avant rotation
+  // (ce qui fait déborder le texte hors de la souche). On positionne donc Y manuellement.
   const barX = x + bindW + 1;
   const barW = 4.2;
   doc.setFillColor(r, g, b);
@@ -284,41 +286,44 @@ function drawLeftStub(
   doc.setFont("helvetica", "bold");
   doc.setFontSize(6.2);
   doc.setTextColor(255, 255, 255);
-  doc.text(fitText(doc, barLabel, h - 5), barX + barW - 1.1, y + h / 2, {
+  const fittedBarLabel = fitText(doc, barLabel, h - 5);
+  const barTextW = doc.getTextWidth(fittedBarLabel);
+  doc.text(fittedBarLabel, barX + barW - 1.3, y + (h + barTextW) / 2, {
     angle: 90,
-    align: "center",
   });
 
-  // Infos événement (bas-gauche -> milieu) + numéro réel du billet (haut)
+  // Infos événement (bas -> milieu) + numéro réel du billet (haut, bien dans la souche)
   const infoX = barX + barW + 3.8;
+  const padY = 2.5;
   const numText = `N° ${ticketNumber(ticket.number)}`;
   doc.setFont("courier", "bold");
   doc.setFontSize(7.5);
   doc.setTextColor(15, 23, 42);
-  doc.text(numText, infoX, y + 2.5, { angle: 90, align: "right" });
+  const numW = doc.getTextWidth(numText);
+  doc.text(numText, infoX, y + padY + numW, { angle: 90 });
 
+  const brandText = "kaypass.com";
   doc.setFont("helvetica", "bold");
   doc.setFontSize(5.8);
   doc.setTextColor(r, g, b);
-  doc.text("kaypass.com", infoX + 3.6, y + 2.5, { angle: 90, align: "right" });
+  const brandW = doc.getTextWidth(brandText);
+  doc.text(brandText, infoX + 3.6, y + padY + brandW, { angle: 90 });
 
-  const maxTitleW = Math.max(14, h - 22);
+  const maxTitleW = Math.max(12, h - 2 * padY - Math.max(numW, brandW) - 3);
   if (event) {
     doc.setFont("helvetica", "bold");
     doc.setFontSize(6.8);
     doc.setTextColor(15, 23, 42);
-    doc.text(fitText(doc, event.title.toUpperCase(), maxTitleW), infoX, y + h - 2.2, {
+    doc.text(fitText(doc, event.title.toUpperCase(), maxTitleW), infoX, y + h - padY, {
       angle: 90,
-      align: "left",
     });
     doc.setFont("helvetica", "normal");
     doc.setFontSize(5.5);
     doc.setTextColor(71, 85, 105);
     const meta = [event.date, event.location].filter(Boolean).join(" · ");
     if (meta) {
-      doc.text(fitText(doc, meta, maxTitleW), infoX + 3.6, y + h - 2.2, {
+      doc.text(fitText(doc, meta, maxTitleW), infoX + 3.6, y + h - padY, {
         angle: 90,
-        align: "left",
       });
     }
   }
