@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Minus, Plus, Loader2, ShieldCheck, Tag, X } from "lucide-react";
 import { toast } from "sonner";
 import { Input, Label } from "@/components/ui/input";
@@ -64,16 +65,19 @@ export function PurchaseForm({
   feePercent?: number;
   designs?: TicketDesignMap;
 }) {
+  const router = useRouter();
   const tiers = event.tiers ?? [];
   const [quantity, setQuantity] = useState(1);
   const [provider, setProvider] = useState<PaymentProvider>("wave");
   const [loading, setLoading] = useState(false);
+  const [checkingNow, setCheckingNow] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const [tierId, setTierId] = useState<string>(tiers[0]?.id ?? "");
   const [promoInput, setPromoInput] = useState("");
   const [promo, setPromo] = useState<PromoResult | null>(null);
   const [promoLoading, setPromoLoading] = useState(false);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inFlightRef = useRef(false);
   const selectedTier = tiers.find((t) => t.id === tierId) ?? null;
   const selectedDesign = selectedTier ? pickDesign(designs, selectedTier.name) : undefined;
   const unitPrice = selectedTier ? selectedTier.price : event.price;
@@ -126,38 +130,66 @@ export function PurchaseForm({
     );
   }
 
-  useEffect(() => {
-    if (!pending) return;
-    let attempts = 0;
-    pollRef.current = setInterval(async () => {
-      attempts += 1;
-      if (attempts > 60) {
-        if (pollRef.current) clearInterval(pollRef.current);
-        return;
-      }
+  const checkPaymentStatus = useCallback(
+    async (current: Pending): Promise<"paid" | "failed" | "pending"> => {
+      if (inFlightRef.current) return "pending";
+      inFlightRef.current = true;
       try {
         const res = await fetch(
-          `/api/payments/status?ref=${pending.paymentId}`,
+          `/api/payments/status?ref=${current.paymentId}`,
           { cache: "no-store" }
         );
         const data = await res.json();
         if (data.status === "paid") {
-          if (pollRef.current) clearInterval(pollRef.current);
-          window.location.href = pending.confirmUrl;
-        } else if (data.status === "failed") {
-          if (pollRef.current) clearInterval(pollRef.current);
+          router.push(current.confirmUrl);
+          return "paid";
+        }
+        if (data.status === "failed") {
           toast.error("Paiement échoué ou annulé. Réessayez.");
           setPending(null);
           setLoading(false);
+          return "failed";
         }
+        return "pending";
       } catch {
-        /* on réessaie au prochain tick */
+        return "pending";
+      } finally {
+        inFlightRef.current = false;
       }
-    }, 3000);
-    return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
+    },
+    [router]
+  );
+
+  useEffect(() => {
+    if (!pending) return;
+    let cancelled = false;
+    let attempts = 0;
+
+    const schedule = () => {
+      if (cancelled || attempts >= 90) return;
+      pollRef.current = setTimeout(async () => {
+        attempts += 1;
+        const status = await checkPaymentStatus(pending);
+        if (!cancelled && status === "pending") schedule();
+      }, 1500);
     };
-  }, [pending]);
+
+    const onReturn = () => {
+      if (document.visibilityState === "visible") {
+        void checkPaymentStatus(pending);
+      }
+    };
+
+    schedule();
+    document.addEventListener("visibilitychange", onReturn);
+    window.addEventListener("focus", onReturn);
+    return () => {
+      cancelled = true;
+      if (pollRef.current) clearTimeout(pollRef.current);
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("focus", onReturn);
+    };
+  }, [pending, checkPaymentStatus]);
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -242,13 +274,29 @@ export function PurchaseForm({
           <Loader2 className="h-4 w-4 animate-spin" />
           En attente de confirmation…
         </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={checkingNow}
+          onClick={async () => {
+            setCheckingNow(true);
+            const status = await checkPaymentStatus(pending);
+            setCheckingNow(false);
+            if (status === "pending") {
+              toast.info("Paiement pas encore confirmé par l'opérateur. Nouvelle vérification en cours…");
+            }
+          }}
+        >
+          {checkingNow ? "Vérification…" : "J'ai déjà payé — vérifier maintenant"}
+        </Button>
         <p className="text-xs text-slate-400">
           Cette page se met à jour automatiquement dès le paiement validé.
         </p>
         <button
           type="button"
           onClick={() => {
-            if (pollRef.current) clearInterval(pollRef.current);
+            if (pollRef.current) clearTimeout(pollRef.current);
             setPending(null);
             setLoading(false);
           }}
