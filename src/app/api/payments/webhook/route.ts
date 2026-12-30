@@ -47,13 +47,19 @@ export async function POST(request: NextRequest) {
   // Vérification indépendante auprès de DexPay (sécurise le webhook sans
   // dépendre de la signature : on interroge directement l'API).
   const status = await getDexpayCheckoutStatus(reference);
+  if (!status) {
+    return NextResponse.json(
+      { error: "Vérification DexPay indisponible." },
+      { status: 503 }
+    );
+  }
 
-  if (status?.paid) {
+  if (status.paid) {
     await fulfillPaidPayment(supabase, payment as Payment);
     return NextResponse.json({ ok: true });
   }
 
-  if (status && status.status === "cancelled") {
+  if (status.status === "cancelled") {
     await supabase
       .from("payments")
       .update({ status: "failed" })

@@ -38,7 +38,6 @@ export default async function ConfirmationPage({
   if (tickets === "pending") {
     return (
       <Container className="flex max-w-xl flex-col items-center py-20 text-center">
-        {sp.ref ? <AutoRefresh /> : null}
         <Clock className="h-14 w-14 text-amber-500" />
         <h1 className="mt-4 text-2xl font-bold text-slate-900">
           Paiement en cours de traitement
@@ -47,7 +46,8 @@ export default async function ConfirmationPage({
           Votre paiement est en attente de confirmation. Vos tickets
           s&apos;afficheront ici automatiquement dès validation.
         </p>
-        <LinkButton href="/explorer" className="mt-6">
+        {sp.ref ? <AutoRefresh paymentRef={sp.ref} /> : null}
+        <LinkButton href="/explorer" className="mt-4">
           Découvrir d&apos;autres événements
         </LinkButton>
       </Container>

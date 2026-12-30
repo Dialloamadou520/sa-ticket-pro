@@ -65,13 +65,29 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
+
+  // Parallélise les lectures indépendantes (catégorie, frais global, promo,
+  // session utilisateur) pour éviter plusieurs allers-retours séquentiels.
+  const admin = isSupabaseConfigured ? createAdminClient() : null;
+  const [tierLookup, globalFeePercent, promo, authResult] = await Promise.all([
+    body.tierId && admin
+      ? admin
+          .from("ticket_tiers")
+          .select("id, name, price, event_id, fee_percent, fee_payer")
+          .eq("id", body.tierId)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+    getServiceFeePercent(),
+    body.promoCode && isSupabaseConfigured
+      ? findPromoCode(body.promoCode, event.id)
+      : Promise.resolve(null),
+    isSupabaseConfigured
+      ? createClient().then((s) => s.auth.getUser())
+      : Promise.resolve({ data: { user: null } }),
+  ]);
+
   if (body.tierId && isSupabaseConfigured) {
-    const lookup = createAdminClient();
-    const { data: tier } = await lookup
-      .from("ticket_tiers")
-      .select("id, name, price, event_id, fee_percent, fee_payer")
-      .eq("id", body.tierId)
-      .maybeSingle();
+    const tier = tierLookup.data;
     if (!tier || tier.event_id !== event.id) {
       return NextResponse.json(
         { error: "Catégorie de ticket invalide." },
@@ -92,7 +108,7 @@ export async function POST(request: NextRequest) {
   const feePercent = resolveFeePercent(
     tierFeePercent,
     event.fee_percent,
-    await getServiceFeePercent(),
+    globalFeePercent,
   );
   const feePaidBy = resolveFeePayer(tierFeePayer, event.fee_payer);
   const subtotal = unitPrice * quantity;
@@ -104,7 +120,6 @@ export async function POST(request: NextRequest) {
   let promoLabel: string | null = null;
   let discount = 0;
   if (body.promoCode && isSupabaseConfigured) {
-    const promo = await findPromoCode(body.promoCode, event.id);
     if (!promo) {
       return NextResponse.json({ error: "Code promo invalide." }, { status: 400 });
     }
@@ -117,7 +132,7 @@ export async function POST(request: NextRequest) {
   const chargeAmount = amount + (feePaidBy === "buyer" ? serviceFee : 0);
 
   // ---- Mode démo : aucun backend configuré -----------------------------------
-  if (!isSupabaseConfigured) {
+  if (!isSupabaseConfigured || !admin) {
     const params = new URLSearchParams({
       demo: "1",
       event: event.slug,
@@ -130,16 +145,9 @@ export async function POST(request: NextRequest) {
   }
 
   // ---- Mode réel -------------------------------------------------------------
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
+  const user = authResult.data.user;
   const buyerEmail = user?.email ?? null;
-
-  // Mutations serveur (insert/maj/tickets) : client service-role pour
-  // contourner le RLS (un invité n'a pas de session authentifiée).
-  const admin = createAdminClient();
+  const buyerPhone = normalizeSenegalPhone(body.phone ?? "");
 
   const { data: payment, error } = await admin
     .from("payments")
@@ -161,6 +169,7 @@ export async function POST(request: NextRequest) {
       promo_code_id: promoId,
       promo_code: promoLabel,
       discount,
+      ...(buyerPhone ? { customer_phone: `+221${buyerPhone}` } : {}),
     })
     .select()
     .single();
@@ -170,14 +179,6 @@ export async function POST(request: NextRequest) {
       { error: "Impossible de créer le paiement." },
       { status: 500 }
     );
-  }
-
-  const buyerPhone = normalizeSenegalPhone(body.phone ?? "");
-  if (buyerPhone) {
-    await admin
-      .from("payments")
-      .update({ customer_phone: `+221${buyerPhone}` })
-      .eq("id", payment.id);
   }
 
   // Rien à débiter (événement gratuit ou code promo à 100 %) : tickets immédiats.
@@ -236,23 +237,24 @@ export async function POST(request: NextRequest) {
       metadata: { provider: body.provider, event_id: event.id },
     });
 
-    await admin
+    // Paiement intégré (sans page DexPay) : on enregistre provider_reference et
+    // on déclenche la tentative opérateur en parallèle pour gagner un aller-retour.
+    const saveRef = admin
       .from("payments")
       .update({ provider_reference: result.providerReference })
       .eq("id", payment.id);
 
-    // Paiement intégré (sans page DexPay) : on déclenche directement la
-    // tentative sur l'opérateur choisi. Wave → lien pay.wave.com ; Orange
-    // Money → validation par push/USSD sur le téléphone. En cas d'échec on
-    // retombe sur la page de paiement hébergée.
     if (operator && phone) {
-      try {
-        const attempt = await createDexpayPaymentAttempt({
+      const [, attempt] = await Promise.all([
+        saveRef,
+        createDexpayPaymentAttempt({
           reference: payment.id,
           operator,
           customerName: body.holderName,
           customerPhone: phone,
-        });
+        }).catch(() => null),
+      ]);
+      if (attempt) {
         return NextResponse.json({
           mode: "integrated",
           provider: body.provider,
@@ -260,12 +262,12 @@ export async function POST(request: NextRequest) {
           cashoutUrl: attempt.cashoutUrl,
           confirmUrl: `/paiement/confirmation?ref=${payment.id}`,
         });
-      } catch {
-        // Repli : page de paiement hébergée DexPay.
-        return NextResponse.json({ redirect: result.paymentUrl });
       }
+      // Repli : page de paiement hébergée DexPay.
+      return NextResponse.json({ redirect: result.paymentUrl });
     }
 
+    await saveRef;
     return NextResponse.json({ redirect: result.paymentUrl });
   } catch (e) {
     await admin.from("payments").update({ status: "failed" }).eq("id", payment.id);

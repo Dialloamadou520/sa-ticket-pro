@@ -15,8 +15,17 @@
  *   - DEXPAY_BASE_URL    : https://api.dexpay.africa/api/v1 (prod) ou sandbox
  */
 
-const DEXPAY_BASE_URL =
-  process.env.DEXPAY_BASE_URL ?? "https://api.dexpay.africa/api/v1";
+const DEXPAY_BASE_URL = (
+  process.env.DEXPAY_BASE_URL?.trim() || "https://api.dexpay.africa/api/v1"
+).replace(/\/+$/, "");
+
+function publicKey(): string | undefined {
+  return process.env.DEXPAY_PUBLIC_KEY?.trim() || undefined;
+}
+
+function secretKey(): string | undefined {
+  return process.env.DEXPAY_SECRET_KEY?.trim() || undefined;
+}
 
 export interface CreateCheckoutInput {
   amount: number;
@@ -39,7 +48,7 @@ export interface CreateCheckoutResult {
 }
 
 export function isDexpayConfigured(): boolean {
-  return Boolean(process.env.DEXPAY_PUBLIC_KEY);
+  return Boolean(publicKey());
 }
 
 interface CheckoutSessionResponse {
@@ -57,11 +66,12 @@ interface CheckoutSessionResponse {
 export async function createDexpayCheckout(
   input: CreateCheckoutInput
 ): Promise<CreateCheckoutResult> {
-  const apiKey = process.env.DEXPAY_PUBLIC_KEY;
+  const apiKey = publicKey();
   if (!apiKey) throw new Error("DEXPAY_PUBLIC_KEY manquant.");
 
   const res = await fetch(`${DEXPAY_BASE_URL}/checkout-sessions`, {
     method: "POST",
+    signal: AbortSignal.timeout(12_000),
     headers: {
       "Content-Type": "application/json",
       "x-api-key": apiKey,
@@ -140,12 +150,12 @@ export function toDexpayPayoutOperator(provider: string): string | null {
 
 /** Les payouts exigent la clé secrète en plus de la clé publique. */
 export function isDexpayPayoutConfigured(): boolean {
-  return Boolean(process.env.DEXPAY_PUBLIC_KEY && process.env.DEXPAY_SECRET_KEY);
+  return Boolean(publicKey() && secretKey());
 }
 
 function payoutHeaders(): Record<string, string> {
-  const apiKey = process.env.DEXPAY_PUBLIC_KEY;
-  const apiSecret = process.env.DEXPAY_SECRET_KEY;
+  const apiKey = publicKey();
+  const apiSecret = secretKey();
   if (!apiKey || !apiSecret) {
     throw new Error("DEXPAY_PUBLIC_KEY / DEXPAY_SECRET_KEY manquants.");
   }
@@ -252,13 +262,14 @@ export async function createDexpayPaymentAttempt(input: {
   customerPhone: string;
   countryISO?: string;
 }): Promise<PaymentAttemptResult> {
-  const apiKey = process.env.DEXPAY_PUBLIC_KEY;
+  const apiKey = publicKey();
   if (!apiKey) throw new Error("DEXPAY_PUBLIC_KEY manquant.");
 
   const res = await fetch(
     `${DEXPAY_BASE_URL}/checkout-sessions/${input.reference}/transaction-attempt`,
     {
       method: "POST",
+      signal: AbortSignal.timeout(7_000),
       headers: { "Content-Type": "application/json", "x-api-key": apiKey },
       body: JSON.stringify({
         payment_method: "mobile_money",
@@ -301,13 +312,19 @@ export interface CheckoutStatus {
 export async function getDexpayCheckoutStatus(
   reference: string
 ): Promise<CheckoutStatus | null> {
-  const apiKey = process.env.DEXPAY_PUBLIC_KEY;
+  const apiKey = publicKey();
   if (!apiKey) return null;
 
-  const res = await fetch(`${DEXPAY_BASE_URL}/checkout-sessions/${reference}`, {
-    headers: { "x-api-key": apiKey },
-    cache: "no-store",
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${DEXPAY_BASE_URL}/checkout-sessions/${reference}`, {
+      headers: { "x-api-key": apiKey },
+      cache: "no-store",
+      signal: AbortSignal.timeout(8_000),
+    });
+  } catch {
+    return null;
+  }
   if (!res.ok) return null;
 
   const json = (await res.json()) as {
