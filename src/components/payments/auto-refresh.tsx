@@ -33,8 +33,10 @@ export function AutoRefresh({
       const data = (await res.json()) as { status?: string };
       if (data.status === "paid") {
         router.refresh();
-        return true;
       }
+      // On laisse la boucle continuer tant que ce composant reste monté
+      // (il se démonte dès que les tickets apparaissent après refresh), afin
+      // de ne jamais bloquer si le paiement est « paid » juste avant l'insert des tickets.
       return false;
     } catch {
       return false;
